@@ -14,6 +14,8 @@ const allowedOrigins = [
   'http://localhost:3000',
   'http://localhost:3001',
   'http://localhost:5173',
+  'https://lmp.my.id',
+  'https://www.lmp.my.id',
   'https://lmp-user.vercel.app',
   'https://lmp-admin.vercel.app',
   /\.vercel\.app$/,
