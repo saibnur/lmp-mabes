@@ -60,13 +60,11 @@ const routeMounts = [
   ['/api/admin/migrate', () => require('./routes/migrationRoutes'), 'Migration'],
 ];
 
-for (const [mountPath, modulePath, label] of routeMounts) {
+for (const [mountPath, loadRoute, label] of routeMounts) {
   try {
-    const router = require(modulePath);
-    app.use(mountPath, router);
-    console.log(`[LMP Backend] ${label} routes mounted at ${mountPath}`);
+    app.use(mountPath, loadRoute());
   } catch (err) {
-    console.error(`[LMP Backend] Failed to load ${label} routes:`, err.message);
+    console.error(`[Route Mount Error] ${label} (${mountPath}):`, err);
   }
 }
 
