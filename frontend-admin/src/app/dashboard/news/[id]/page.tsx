@@ -15,11 +15,7 @@ import {
     Newspaper, Eye
 } from 'lucide-react';
 import Link from 'next/link';
-
-function cloudinaryOptimized(url: string, width = 1200): string {
-    if (!url) return '';
-    return url.replace('/upload/', `/upload/w_${width},c_scale,q_auto,f_auto/`);
-}
+import { getPostCoverUrl, optimizeCloudinaryUrl } from '@/lib/postMedia';
 
 function parseTimestamp(ts: any): Date | null {
     if (!ts) return null;
@@ -47,6 +43,7 @@ export default function AdminNewsDetailPage({ params }: { params: Promise<{ id: 
     const [notFound, setNotFound] = useState(false);
     const [sanitizedHtml, setSanitizedHtml] = useState('');
     const [htmlReady, setHtmlReady] = useState(false);
+    const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
 
     useEffect(() => {
         async function load() {
@@ -103,9 +100,9 @@ export default function AdminNewsDetailPage({ params }: { params: Promise<{ id: 
         );
     }
 
-    const coverUrl = post.media?.header_image?.url
-        ? cloudinaryOptimized(post.media.header_image.url, 1200)
-        : null;
+    const rawCoverUrl = getPostCoverUrl(post);
+    const coverUrl = optimizeCloudinaryUrl(rawCoverUrl, 1200);
+    const showCover = Boolean(coverUrl && failedCoverUrl !== coverUrl);
     const isNational = post.visibility?.scope === 'national';
 
     return (
@@ -139,15 +136,32 @@ export default function AdminNewsDetailPage({ params }: { params: Promise<{ id: 
             <div className="glass-card border border-border-custom bg-surface overflow-hidden">
 
                 {/* Cover image */}
-                {coverUrl && (
+                {showCover ? (
                     <div className="aspect-[21/9] w-full overflow-hidden bg-slate-100">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                            src={coverUrl}
+                            src={coverUrl!}
                             alt={post.title}
                             className="w-full h-full object-cover"
                             loading="eager"
+                            onError={() => {
+                                console.warn('[CMS Admin] Cover detail berita gagal dimuat:', {
+                                    id,
+                                    title: post.title,
+                                    url: rawCoverUrl,
+                                });
+                                setFailedCoverUrl(coverUrl);
+                            }}
                         />
+                    </div>
+                ) : (
+                    <div className="aspect-[21/9] w-full bg-slate-100 flex flex-col items-center justify-center gap-2 text-slate-400 border-b border-border-custom">
+                        <Newspaper className="h-12 w-12 opacity-60" />
+                        <p className="text-xs font-medium">
+                            {rawCoverUrl
+                                ? 'Foto cover gagal dimuat — silakan upload ulang melalui tombol Edit Post.'
+                                : 'Belum ada foto cover.'}
+                        </p>
                     </div>
                 )}
 

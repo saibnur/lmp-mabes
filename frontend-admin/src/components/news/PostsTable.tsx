@@ -1,9 +1,10 @@
 'use client';
 
-import { Pencil, Trash2, Heart, MessageSquare, Pin, Globe, MapPin, Eye } from 'lucide-react';
+import { useState } from 'react';
+import { Pencil, Trash2, Heart, MessageSquare, Pin, Globe, MapPin, Eye, Calendar, Newspaper } from 'lucide-react';
 import type { Post } from '@/models/member.types';
+import { getPostCoverUrl, optimizeCloudinaryUrl } from '@/lib/postMedia';
 import Link from 'next/link';
-import { Calendar } from 'lucide-react';
 
 interface PostsTableProps {
     posts: Post[];
@@ -52,6 +53,41 @@ function formatDisplayDate(timestamp: any): string {
     });
 }
 
+function PostThumbnail({ post }: { post: Post }) {
+    const rawUrl = getPostCoverUrl(post);
+    const coverUrl = optimizeCloudinaryUrl(rawUrl, 240);
+    const [failedUrl, setFailedUrl] = useState<string | null>(null);
+    const isBroken = !coverUrl || failedUrl === coverUrl;
+
+    if (isBroken) {
+        return (
+            <div
+                className="flex h-14 w-14 sm:h-16 sm:w-16 shrink-0 items-center justify-center rounded-xl bg-surface-hover border border-border-custom text-text-muted/60"
+                title={rawUrl ? 'Foto gagal dimuat — silakan upload ulang' : 'Belum ada foto cover'}
+            >
+                <Newspaper className="h-6 w-6" />
+            </div>
+        );
+    }
+
+    return (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+            src={coverUrl}
+            alt={post.title || 'Foto berita'}
+            onError={() => {
+                console.warn('[CMS Admin] Foto berita gagal dimuat:', {
+                    id: post.id,
+                    title: post.title,
+                    url: rawUrl,
+                });
+                setFailedUrl(coverUrl);
+            }}
+            className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 rounded-xl object-cover border border-border-custom"
+        />
+    );
+}
+
 export default function PostsTable({ posts, isLoading, onDelete, isDeleting }: PostsTableProps) {
     if (isLoading) {
         return (
@@ -79,7 +115,6 @@ export default function PostsTable({ posts, isLoading, onDelete, isDeleting }: P
                 <div className="divide-y divide-border-custom/50">
                     {posts.map((item) => {
                         const cat = CATEGORY_MAP[item.category?.toLowerCase()] ?? CATEGORY_MAP.berita;
-                        const coverUrl = item.media?.header_image?.url;
                         const authorName = item.author?.display_name ?? '—';
                         const metrics = item.metrics ?? { like_count: 0, comment_count: 0, view_count: 0, share_count: 0 };
 
@@ -89,18 +124,7 @@ export default function PostsTable({ posts, isLoading, onDelete, isDeleting }: P
                                 className="flex items-center gap-3 px-4 sm:px-6 py-4 transition-colors hover:bg-surface-hover/40"
                             >
                                 {/* Thumbnail */}
-                                {coverUrl ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img
-                                        src={coverUrl}
-                                        alt=""
-                                        className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 rounded-xl object-cover border border-border-custom"
-                                    />
-                                ) : (
-                                    <div className="flex h-14 w-14 sm:h-16 sm:w-16 shrink-0 items-center justify-center rounded-xl bg-surface-hover border border-border-custom text-xl">
-                                        📰
-                                    </div>
-                                )}
+                                <PostThumbnail post={item} />
 
                                 {/* Main content */}
                                 <div className="min-w-0 flex-1">

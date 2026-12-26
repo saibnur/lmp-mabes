@@ -168,6 +168,21 @@ function canReadPost(postData, ctx) {
     return false;
 }
 
+/**
+ * Terapkan header cache CDN yang aman pada endpoint baca berita:
+ * - Guest (tanpa req.uid dan tanpa header Authorization): boleh di-cache CDN publik
+ * - User login (ada req.uid atau header Authorization): wajib private, no-store
+ */
+function applyPostReadCacheHeaders(req, res) {
+    const hasAuth = Boolean(req.uid || req.headers?.authorization);
+    if (hasAuth) {
+        res.set('Cache-Control', 'private, no-store');
+    } else {
+        res.set('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+        res.set('Vary', 'Authorization');
+    }
+}
+
 // ─── CONTROLLERS ─────────────────────────────────────────────────────────────
 
 /**
@@ -187,6 +202,7 @@ exports.getPinnedPost = async (req, res) => {
             .limit(fetchLimit)
             .get();
 
+        applyPostReadCacheHeaders(req, res);
         const visibleDoc = snapshot.docs.find((d) => canReadPost(d.data(), ctx));
         if (!visibleDoc) {
             return res.json({ success: true, post: null });
@@ -221,6 +237,7 @@ exports.getTrendingPosts = async (req, res) => {
             .filter((post) => canReadPost(post, ctx))
             .slice(0, limit);
 
+        applyPostReadCacheHeaders(req, res);
         res.json({ success: true, posts });
     } catch (error) {
         console.error('[getTrendingPosts]', error);
@@ -276,6 +293,7 @@ exports.getPosts = async (req, res) => {
 
         const nextCursor = hasMore ? docs[docs.length - 1].id : null;
 
+        applyPostReadCacheHeaders(req, res);
         res.json({ success: true, posts, nextCursor, hasMore });
     } catch (error) {
         console.error('[getPosts]', error);
@@ -303,6 +321,7 @@ exports.getPostById = async (req, res) => {
         const ctx = await resolveCallerContext(db, req.uid || null);
 
         if (!canReadPost(postData, ctx)) {
+            res.set('Cache-Control', 'private, no-store');
             if (postData.status !== 'published') {
                 return res.status(404).json({ success: false, message: 'Post tidak ditemukan' });
             }
@@ -317,6 +336,7 @@ exports.getPostById = async (req, res) => {
             'metrics.view_count': admin.firestore.FieldValue.increment(1),
         }).catch((err) => console.error('[getPostById] view_count increment error:', err));
 
+        applyPostReadCacheHeaders(req, res);
         res.json({ success: true, post: { id: postDoc.id, ...postData } });
     } catch (error) {
         console.error('[getPostById]', error);
@@ -428,10 +448,13 @@ exports.updatePost = async (req, res) => {
         const oldData = postDoc.data();
         const { title, content, media, visibility, category, tags, status, is_pinned } = req.body;
 
-        // Compute orphaned Cloudinary assets
-        const oldIds = new Set(collectPublicIds(oldData));
-        const newIds = new Set(collectPublicIds(media));
-        const orphanIds = [...oldIds].filter((id) => !newIds.has(id));
+        // Compute orphaned Cloudinary assets ONLY when `media` is explicitly provided
+        let orphanIds = [];
+        if (media !== undefined) {
+            const oldIds = new Set(collectPublicIds(oldData));
+            const newIds = new Set(collectPublicIds(media));
+            orphanIds = [...oldIds].filter((id) => !newIds.has(id));
+        }
 
         const excerpt = (content?.html_body)
             ? (content.excerpt || generateExcerpt(content.html_body))

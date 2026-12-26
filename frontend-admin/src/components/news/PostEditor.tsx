@@ -22,6 +22,7 @@ import { ArrowLeft, Image as ImageIcon, Loader2, Pin, Globe, MapPin, Tag, X } fr
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import type { Post } from '@/models/member.types';
+import { getPostCoverUrl } from '@/lib/postMedia';
 
 const CATEGORIES = [
     { value: 'berita', label: 'Berita' },
@@ -63,10 +64,10 @@ export default function PostEditor({ initialPost, mode }: PostEditorProps) {
     const [tags, setTags] = useState<string[]>(initialPost?.tags ?? []);
 
     // ── Cover image state ──
+    const initialCoverUrl = getPostCoverUrl(initialPost);
     const [coverFile, setCoverFile] = useState<File | null>(null);
-    const [coverPreview, setCoverPreview] = useState<string | null>(
-        initialPost?.media?.header_image?.url || null
-    );
+    const [coverPreview, setCoverPreview] = useState<string | null>(initialCoverUrl);
+    const [coverLoadFailed, setCoverLoadFailed] = useState(false);
     const [coverMeta, setCoverMeta] = useState<{
         url: string;
         public_id: string;
@@ -87,6 +88,7 @@ export default function PostEditor({ initialPost, mode }: PostEditorProps) {
         const file = e.target.files?.[0];
         if (!file) return;
         setCoverFile(file);
+        setCoverLoadFailed(false);
         setCoverPreview(URL.createObjectURL(file));
     }, []);
 
@@ -210,13 +212,21 @@ export default function PostEditor({ initialPost, mode }: PostEditorProps) {
                                    bg-surface-hover/20 hover:bg-surface-hover/40 transition h-56
                                    flex flex-col items-center justify-center cursor-pointer group"
                     >
-                        {coverPreview ? (
+                        {coverPreview && !coverLoadFailed ? (
                             <>
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 <img
                                     src={coverPreview}
                                     alt="Cover preview"
                                     className="w-full h-full object-cover"
+                                    onError={() => {
+                                        console.warn('[CMS Admin] Preview cover berita gagal dimuat:', {
+                                            id: initialPost?.id,
+                                            title: initialPost?.title,
+                                            url: coverPreview,
+                                        });
+                                        setCoverLoadFailed(true);
+                                    }}
                                 />
                                 <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                                     <span className="text-white font-bold text-sm bg-black/40 px-4 py-2 rounded-lg backdrop-blur-sm">
@@ -225,9 +235,13 @@ export default function PostEditor({ initialPost, mode }: PostEditorProps) {
                                 </div>
                             </>
                         ) : (
-                            <div className="flex flex-col items-center gap-3 text-text-muted pointer-events-none">
+                            <div className="flex flex-col items-center gap-3 text-text-muted pointer-events-none px-4 text-center">
                                 <ImageIcon className="h-10 w-10 opacity-40" />
-                                <span className="text-sm font-medium">Klik untuk upload gambar cover</span>
+                                <span className="text-sm font-medium">
+                                    {coverLoadFailed
+                                        ? 'Foto lama tidak ditemukan — klik untuk upload ulang'
+                                        : 'Klik untuk upload gambar cover'}
+                                </span>
                                 <span className="text-xs text-text-muted/60">PNG, JPG, WEBP — maks 5 MB</span>
                             </div>
                         )}

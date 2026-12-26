@@ -12,6 +12,7 @@ import {
     LogOut,
     X,
     Building2,
+    Palette,
 } from 'lucide-react';
 import { useAuth } from '@/viewmodels/useAuth';
 import { adminPaymentService } from '@/services/adminPaymentService';
@@ -24,6 +25,7 @@ const NAV_ITEMS = [
     { href: '/dashboard/members', label: 'Data Member', icon: Users },
     { href: '/dashboard/verification', label: 'Verifikasi KTP', icon: ShieldCheck },
     { href: '/dashboard/news', label: 'Berita & CMS', icon: Newspaper },
+    { href: '/dashboard/kta-format-editor', label: 'Desain KTA', icon: Palette },
     ...(PAYMENT_MODE === 'manual'
         ? [{ href: '/dashboard/pembayaran-manual', label: 'Pembayaran Manual', icon: Building2 }]
         : []),

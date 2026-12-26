@@ -4,9 +4,33 @@ const nextConfig: NextConfig = {
   output: "standalone",
   reactCompiler: true,
 
-  async headers() {
-    const isDev = process.env.NODE_ENV === "development";
+  images: {
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "res.cloudinary.com",
+      },
+    ],
+  },
 
+  async redirects() {
+    return [
+      {
+        source: "/",
+        has: [{ type: "host", value: "lmp-user.vercel.app" }],
+        destination: "https://lmp.my.id/",
+        permanent: true,
+      },
+      {
+        source: "/:path((?!api(?:/|$)|_next(?:/|$)|favicon\\.ico$).+)",
+        has: [{ type: "host", value: "lmp-user.vercel.app" }],
+        destination: "https://lmp.my.id/:path",
+        permanent: true,
+      },
+    ];
+  },
+
+  async headers() {
     // --- Midtrans Snap domain list ---
     // Includes both sandbox and production domains
     const midtransScriptDomains = [
@@ -49,6 +73,9 @@ const nextConfig: NextConfig = {
       "https://*.googleapis.com",
       "https://*.firebaseio.com",
       "wss://*.firebaseio.com",
+      // Cloudinary upload & canvas KTA PNG export
+      "https://api.cloudinary.com",
+      "https://res.cloudinary.com",
       // Midtrans payment API
       ...midtransConnectDomains,
       // Backend API on Vercel
@@ -66,8 +93,11 @@ const nextConfig: NextConfig = {
       "blob:",
       "https://*.googleapis.com",
       "https://*.gstatic.com",
-      // Cloudinary CDN for uploaded media (berita, profiles, etc.)
+      // Google profile avatars
+      "https://*.googleusercontent.com",
+      // Cloudinary CDN for uploaded media (berita, profiles, KTA, etc.)
       "https://res.cloudinary.com",
+      "https://*.cloudinary.com",
       // Allow browser extensions
       "chrome-extension:",
       "safari-extension:",
