@@ -50,15 +50,14 @@ app.options('*', cors(corsOptions));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Mount seluruh router API secara konsisten
 const routeMounts = [
-  ['/api/auth', './routes/auth', 'Auth'],
-  ['/api/payment', './routes/paymentRoutes', 'Payment'],
-  ['/api/members', './routes/memberRoutes', 'Member'],
-  ['/api/media', './routes/mediaRoutes', 'Media'],
-  ['/api/admin', './routes/adminRoutes', 'Admin'],
-  ['/api/posts', './routes/postRoutes', 'Post'],
-  ['/api/admin/migrate', './routes/migrationRoutes', 'Migration'],
+  ['/api/auth', () => require('./routes/auth'), 'Auth'],
+  ['/api/payment', () => require('./routes/paymentRoutes'), 'Payment'],
+  ['/api/members', () => require('./routes/memberRoutes'), 'Member'],
+  ['/api/media', () => require('./routes/mediaRoutes'), 'Media'],
+  ['/api/admin', () => require('./routes/adminRoutes'), 'Admin'],
+  ['/api/posts', () => require('./routes/postRoutes'), 'Post'],
+  ['/api/admin/migrate', () => require('./routes/migrationRoutes'), 'Migration'],
 ];
 
 for (const [mountPath, modulePath, label] of routeMounts) {
