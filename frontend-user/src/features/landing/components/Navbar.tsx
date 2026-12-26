@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Menu, X, LayoutDashboard } from 'lucide-react';
-import { getFirebaseAuth } from '@/lib/firebase';
+import { getFirebaseAuth, isFirebaseConfigured } from '@/lib/firebase';
 import { User } from 'firebase/auth';
 
 const navLinks = [
@@ -17,9 +17,12 @@ const navLinks = [
 export default function Navbar() {
   const [open, setOpen] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => isFirebaseConfigured());
 
   useEffect(() => {
+    if (!isFirebaseConfigured()) {
+      return;
+    }
     const auth = getFirebaseAuth();
     const unsubscribe = auth.onAuthStateChanged((u) => {
       setUser(u);

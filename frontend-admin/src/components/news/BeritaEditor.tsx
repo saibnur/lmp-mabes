@@ -19,6 +19,7 @@ import {
 import { uploadToCloudinary } from '@/lib/cloudinary';
 import { useAuth } from '@/viewmodels/useAuth';
 import { adminService } from '@/services/adminService';
+import toast from 'react-hot-toast';
 
 interface BeritaEditorProps {
     content: string;
@@ -49,7 +50,7 @@ const MenuBar = ({ editor }: { editor: any }) => {
             editor.chain().focus().setImage({ src: url }).run();
         } catch (error) {
             console.error('Error uploading inline image:', error);
-            alert('Gagal mengunggah gambar. Pastikan koneksi internet stabil.');
+            toast.error('Gagal mengunggah gambar. Pastikan koneksi internet stabil.');
         } finally {
             setIsUploading(false);
             if (fileInputRef.current) {

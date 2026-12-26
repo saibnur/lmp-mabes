@@ -6,50 +6,91 @@ import { useUserProfile } from '@/store/UserProfileProvider';
 import { getFirebaseAuth } from '@/lib/firebase';
 import { mediaApi } from '@/lib/api/media.api';
 import { uploadToCloudinary } from '@/lib/cloudinary';
-import { getArticleById, updateArticle } from '@/lib/beritaService';
+import { getArticleById } from '@/lib/beritaService';
+import { apiClient } from '@/lib/api/client';
 import BeritaEditor from '@/features/berita/components/BeritaEditor';
-import { ArrowLeft, Image as ImageIcon, Loader2 } from 'lucide-react';
+import Toast from '@/app/components/Toast';
+import { ArrowLeft, Image as ImageIcon, Loader2, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
-import { BeritaArticle } from '@/lib/types';
+import type { Post } from '@/lib/types';
 
 export default function EditBeritaPage({ params }: { params: Promise<{ id: string }> }) {
     const router = useRouter();
     const { id } = use(params);
     const { profile, uid, loading: profileLoading } = useUserProfile();
 
-    const [article, setArticle] = useState<BeritaArticle | null>(null);
+    const [postItem, setPostItem] = useState<{ id: string; title: string; category: string; htmlBody: string; headerUrl: string; authorUid?: string; isLegacy?: boolean } | null>(null);
     const [isLoading, setIsLoading] = useState(true);
 
     const [title, setTitle] = useState('');
-    const [category, setCategory] = useState('Berita');
+    const [category, setCategory] = useState('berita');
     const [content, setContent] = useState('');
     const [headerImage, setHeaderImage] = useState<File | null>(null);
     const [headerImagePreview, setHeaderImagePreview] = useState<string | null>(null);
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [headerUploading, setHeaderUploading] = useState(false);
+    const [toast, setToast] = useState<{ show: boolean; message: string; type: 'success' | 'error' }>({
+        show: false,
+        message: '',
+        type: 'error',
+    });
 
     useEffect(() => {
         async function fetchArticle() {
             try {
-                const data = await getArticleById(id);
-                if (data) {
-                    setArticle(data);
-                    setTitle(data.title);
-                    setCategory(data.category);
-                    setContent(data.content);
-                    if (data.headerImage) {
-                        setHeaderImagePreview(data.headerImage);
-                    }
-                } else {
-                    router.push('/berita');
+                const headers: Record<string, string> = {};
+                const currentUser = getFirebaseAuth().currentUser;
+                if (currentUser) {
+                    const token = await currentUser.getIdToken();
+                    headers.Authorization = `Bearer ${token}`;
                 }
-            } catch (error) {
-                console.error('Error fetching article:', error);
-                router.push('/berita');
+                const res = await apiClient.get(`/api/posts/${id}`, { headers });
+                const p: Post | undefined = res.data?.post;
+                if (p) {
+                    const headerUrl = p.media?.header_image?.url || '';
+                    setPostItem({
+                        id: p.id || id,
+                        title: p.title,
+                        category: p.category || 'berita',
+                        htmlBody: p.content?.html_body || '',
+                        headerUrl,
+                        authorUid: p.author?.uid,
+                        isLegacy: false,
+                    });
+                    setTitle(p.title);
+                    setCategory(p.category || 'berita');
+                    setContent(p.content?.html_body || '');
+                    if (headerUrl) setHeaderImagePreview(headerUrl);
+                    return;
+                }
+            } catch {
+                // Fallback baca artikel lama (read-only) untuk kompatibilitas URL lama
+                try {
+                    const legacy = await getArticleById(id);
+                    if (legacy) {
+                        setPostItem({
+                            id: legacy.id || id,
+                            title: legacy.title,
+                            category: legacy.category || 'berita',
+                            htmlBody: legacy.content || '',
+                            headerUrl: legacy.headerImage || '',
+                            authorUid: legacy.authorId,
+                            isLegacy: true,
+                        });
+                        setTitle(legacy.title);
+                        setCategory(legacy.category || 'berita');
+                        setContent(legacy.content || '');
+                        if (legacy.headerImage) setHeaderImagePreview(legacy.headerImage);
+                        return;
+                    }
+                } catch (legacyErr) {
+                    console.error('Error fetching legacy article:', legacyErr);
+                }
             } finally {
                 setIsLoading(false);
             }
+            router.push('/berita');
         }
         if (id) {
             fetchArticle();
@@ -65,14 +106,52 @@ export default function EditBeritaPage({ params }: { params: Promise<{ id: strin
         return null;
     }
 
-    if (!article) return <div className="p-8 text-center pt-32">Artikel tidak ditemukan</div>;
+    if (profile.role !== 'admin') {
+        return (
+            <div className="bg-slate-50 min-h-screen pt-28 pb-20 px-4">
+                <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+                    <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-red-50 text-red-600">
+                        <ShieldAlert className="h-7 w-7" />
+                    </div>
+                    <h1 className="text-xl font-bold text-slate-900 mb-2">Fitur Khusus Admin</h1>
+                    <p className="text-sm text-slate-500 mb-6">
+                        Pengubahan berita saat ini hanya tersedia untuk pengurus atau admin melalui sistem utama.
+                    </p>
+                    <Link
+                        href="/berita"
+                        className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-3 text-sm font-bold text-white hover:bg-red-600 transition"
+                    >
+                        <ArrowLeft className="h-4 w-4" />
+                        Kembali ke Berita
+                    </Link>
+                </div>
+            </div>
+        );
+    }
 
-    // Check permissions
-    if (article.authorId !== uid && profile.role !== 'admin') {
-        if (typeof window !== 'undefined') {
-            router.replace('/berita');
-        }
-        return null; // Don't render if not authorized
+    if (!postItem) return <div className="p-8 text-center pt-32">Artikel tidak ditemukan</div>;
+
+    if (postItem.isLegacy) {
+        return (
+            <div className="bg-slate-50 min-h-screen pt-28 pb-20 px-4">
+                <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+                    <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-600">
+                        <ShieldAlert className="h-7 w-7" />
+                    </div>
+                    <h1 className="text-xl font-bold text-slate-900 mb-2">Artikel Arsip (Read-Only)</h1>
+                    <p className="text-sm text-slate-500 mb-6">
+                        Artikel ini berasal dari koleksi lama yang telah dibekukan. Silakan buat post baru pada sistem berita utama (posts).
+                    </p>
+                    <Link
+                        href="/berita"
+                        className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-3 text-sm font-bold text-white hover:bg-red-600 transition"
+                    >
+                        <ArrowLeft className="h-4 w-4" />
+                        Kembali ke Berita
+                    </Link>
+                </div>
+            </div>
+        );
     }
 
     const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -93,22 +172,22 @@ export default function EditBeritaPage({ params }: { params: Promise<{ id: strin
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!title.trim() || !content.trim()) {
-            alert('Judul dan konten berita tidak boleh kosong.');
+            setToast({ show: true, message: 'Judul dan konten berita tidak boleh kosong.', type: 'error' });
             return;
         }
 
         setIsSubmitting(true);
         try {
-            let headerUrl = article.headerImage;
+            const auth = getFirebaseAuth();
+            const user = auth.currentUser;
+            if (!user) throw new Error('Pengguna tidak terautentikasi.');
+            const token = await user.getIdToken(true);
+
+            let headerUrl = postItem.headerUrl;
             if (headerImage) {
                 setHeaderUploading(true);
-                const auth = getFirebaseAuth();
-                const user = auth.currentUser;
-                if (!user) throw new Error("Pengguna tidak terautentikasi.");
-
-                const token = await user.getIdToken(true);
                 const { data: signRes } = await mediaApi.getSignUpload(token, 'berita/headers');
-                if (!signRes.success) throw new Error("Gagal mendapatkan izin unggahan Header.");
+                if (!signRes.success) throw new Error('Gagal mendapatkan izin unggahan Header.');
 
                 headerUrl = await uploadToCloudinary(headerImage, 'berita/headers', signRes);
                 setHeaderUploading(false);
@@ -116,20 +195,22 @@ export default function EditBeritaPage({ params }: { params: Promise<{ id: strin
 
             const excerpt = generateExcerpt(content);
 
-            await updateArticle(id, {
-                title,
-                content,
-                headerImage: headerUrl,
-                excerpt,
-                category,
-            });
+            await apiClient.put(
+                `/api/posts/${id}`,
+                {
+                    title: title.trim(),
+                    content: { html_body: content, excerpt, format: 'tiptap_html' },
+                    media: { header_image: { url: headerUrl, public_id: '' }, inline_assets: [] },
+                    category: category.toLowerCase(),
+                },
+                { headers: { Authorization: `Bearer ${token}` } }
+            );
 
-            // If navigating back to detail page, we can route to: router.push(`/berita/${id}`);
-            // Let's assume we navigate back to the article detail (which we'll build shortly)
-            router.push(`/dashboard/profil`);
+            setToast({ show: true, message: 'Perubahan berita berhasil disimpan.', type: 'success' });
+            router.push(`/berita/${id}`);
         } catch (error) {
-            console.error('Error updating article:', error);
-            alert('Gagal menyimpan perubahan.');
+            console.error('Error updating post:', error);
+            setToast({ show: true, message: 'Gagal menyimpan perubahan. Pastikan Anda login sebagai admin.', type: 'error' });
         } finally {
             setIsSubmitting(false);
             setHeaderUploading(false);
@@ -261,6 +342,12 @@ export default function EditBeritaPage({ params }: { params: Promise<{ id: strin
                     </div>
                 </div>
             </div>
+            <Toast
+                message={toast.message}
+                visible={toast.show}
+                type={toast.type}
+                onClose={() => setToast(t => ({ ...t, show: false }))}
+            />
         </div>
     );
 }

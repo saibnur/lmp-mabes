@@ -23,6 +23,7 @@ import {
 import Link from 'next/link';
 import Footer from '@/features/landing/components/Footer';
 import MiniPostCard from './MiniPostCard';
+import Toast from '@/app/components/Toast';
 
 interface PostDetailProps {
     post: Post;
@@ -53,6 +54,21 @@ function getInitials(name: string) {
     return name.split(' ').slice(0, 2).map((w: string) => w[0]).join('').toUpperCase();
 }
 
+function toSafePlainText(html: string): string {
+    if (!html) return '';
+    return html
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, '\n\n')
+        .replace(/<[^>]*>/g, '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .trim();
+}
+
 export default function PostDetail({ post }: PostDetailProps) {
     const { uid } = useUserProfile();
     const [liked, setLiked] = useState(false);
@@ -61,8 +77,14 @@ export default function PostDetail({ post }: PostDetailProps) {
     const [likeAnimating, setLikeAnimating] = useState(false);
     const [isLikeLoading, setIsLikeLoading] = useState(false);
     const [sanitizedHtml, setSanitizedHtml] = useState('');
+    const [plainTextFallback, setPlainTextFallback] = useState<string | null>(null);
     const [htmlReady, setHtmlReady] = useState(false);
     const [relatedPosts, setRelatedPosts] = useState<Post[]>([]);
+    const [toast, setToast] = useState<{ show: boolean; message: string; type: 'success' | 'error' }>({
+        show: false,
+        message: '',
+        type: 'error',
+    });
 
     // Check initial like status
     useEffect(() => {
@@ -71,19 +93,25 @@ export default function PostDetail({ post }: PostDetailProps) {
         }
     }, [uid, post.id]);
 
-    // Sanitize HTML (client-only with DOMPurify)
+    // Sanitize HTML (client-only with DOMPurify); fallback ke teks polos aman jika gagal
     useEffect(() => {
-        let raw = post.content?.html_body ?? '';
+        const raw = post.content?.html_body ?? '';
+        let cancelled = false;
         import('dompurify').then((DOMPurify) => {
+            if (cancelled) return;
+            setPlainTextFallback(null);
             setSanitizedHtml(DOMPurify.default.sanitize(raw, {
                 ADD_TAGS: ['iframe'],
                 ADD_ATTR: ['allowfullscreen', 'frameborder', 'src'],
             }));
             setHtmlReady(true);
         }).catch(() => {
-            setSanitizedHtml(raw);
+            if (cancelled) return;
+            setSanitizedHtml('');
+            setPlainTextFallback(toSafePlainText(raw));
             setHtmlReady(true);
         });
+        return () => { cancelled = true; };
     }, [post.content?.html_body]);
 
     // Load related posts from same category
@@ -97,7 +125,10 @@ export default function PostDetail({ post }: PostDetailProps) {
     }, [post.id, post.category]);
 
     const handleLike = useCallback(async () => {
-        if (!uid) { alert('Login terlebih dahulu untuk menyukai post ini'); return; }
+        if (!uid) {
+            setToast({ show: true, message: 'Login terlebih dahulu untuk menyukai post ini.', type: 'error' });
+            return;
+        }
         if (isLikeLoading) return;
 
         // Optimistic
@@ -290,15 +321,21 @@ export default function PostDetail({ post }: PostDetailProps) {
                     {/* ── Prose content ── */}
                     <div className="max-w-3xl mx-auto mt-8">
                         {htmlReady ? (
-                            <div
-                                className="prose prose-slate prose-lg max-w-none
-                                           prose-img:rounded-xl prose-img:shadow-md
-                                           prose-a:text-red-600 prose-a:no-underline hover:prose-a:underline
-                                           prose-headings:font-black prose-headings:text-slate-900
-                                           prose-blockquote:border-l-4 prose-blockquote:border-red-600 prose-blockquote:bg-red-50/40 prose-blockquote:rounded-r-xl
-                                           prose-code:bg-slate-100 prose-code:rounded"
-                                dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
-                            />
+                            plainTextFallback !== null ? (
+                                <div className="prose prose-slate prose-lg max-w-none whitespace-pre-wrap text-slate-700 leading-relaxed">
+                                    {plainTextFallback}
+                                </div>
+                            ) : (
+                                <div
+                                    className="prose prose-slate prose-lg max-w-none
+                                               prose-img:rounded-xl prose-img:shadow-md
+                                               prose-a:text-red-600 prose-a:no-underline hover:prose-a:underline
+                                               prose-headings:font-black prose-headings:text-slate-900
+                                               prose-blockquote:border-l-4 prose-blockquote:border-red-600 prose-blockquote:bg-red-50/40 prose-blockquote:rounded-r-xl
+                                               prose-code:bg-slate-100 prose-code:rounded"
+                                    dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
+                                />
+                            )
                         ) : (
                             <div className="space-y-4 animate-pulse">
                                 {[1, 2, 3, 4].map((i) => (
@@ -366,6 +403,12 @@ export default function PostDetail({ post }: PostDetailProps) {
                 </div>
             </article>
             <Footer />
+            <Toast
+                message={toast.message}
+                visible={toast.show}
+                type={toast.type}
+                onClose={() => setToast(t => ({ ...t, show: false }))}
+            />
         </div>
     );
 }

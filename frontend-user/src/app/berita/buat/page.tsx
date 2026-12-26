@@ -6,9 +6,10 @@ import { useUserProfile } from '@/store/UserProfileProvider';
 import { getFirebaseAuth } from '@/lib/firebase';
 import { mediaApi } from '@/lib/api/media.api';
 import { uploadToCloudinary } from '@/lib/cloudinary';
-import { createArticle } from '@/lib/beritaService';
+import { apiClient } from '@/lib/api/client';
 import BeritaEditor from '@/features/berita/components/BeritaEditor';
-import { ArrowLeft, Image as ImageIcon, Loader2 } from 'lucide-react';
+import Toast from '@/app/components/Toast';
+import { ArrowLeft, Image as ImageIcon, Loader2, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
 
 export default function BuatBeritaPage() {
@@ -23,6 +24,11 @@ export default function BuatBeritaPage() {
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [headerUploading, setHeaderUploading] = useState(false);
+    const [toast, setToast] = useState<{ show: boolean; message: string; type: 'success' | 'error' }>({
+        show: false,
+        message: '',
+        type: 'error',
+    });
 
     if (loading) return <div className="p-8 text-center pt-32">Memuat...</div>;
 
@@ -31,6 +37,29 @@ export default function BuatBeritaPage() {
             router.replace('/login');
         }
         return null;
+    }
+
+    if (profile.role !== 'admin') {
+        return (
+            <div className="bg-slate-50 min-h-screen pt-28 pb-20 px-4">
+                <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+                    <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-red-50 text-red-600">
+                        <ShieldAlert className="h-7 w-7" />
+                    </div>
+                    <h1 className="text-xl font-bold text-slate-900 mb-2">Fitur Khusus Admin</h1>
+                    <p className="text-sm text-slate-500 mb-6">
+                        Pembuatan berita saat ini hanya tersedia untuk pengurus atau admin melalui sistem utama.
+                    </p>
+                    <Link
+                        href="/berita"
+                        className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-3 text-sm font-bold text-white hover:bg-red-600 transition"
+                    >
+                        <ArrowLeft className="h-4 w-4" />
+                        Kembali ke Berita
+                    </Link>
+                </div>
+            </div>
+        );
     }
 
     const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -51,22 +80,22 @@ export default function BuatBeritaPage() {
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!title.trim() || !content.trim()) {
-            alert('Judul dan konten berita tidak boleh kosong.');
+            setToast({ show: true, message: 'Judul dan konten berita tidak boleh kosong.', type: 'error' });
             return;
         }
 
         setIsSubmitting(true);
         try {
+            const auth = getFirebaseAuth();
+            const user = auth.currentUser;
+            if (!user) throw new Error('Pengguna tidak terautentikasi.');
+            const token = await user.getIdToken(true);
+
             let headerUrl = '';
             if (headerImage) {
                 setHeaderUploading(true);
-                const auth = getFirebaseAuth();
-                const user = auth.currentUser;
-                if (!user) throw new Error("Pengguna tidak terautentikasi.");
-
-                const token = await user.getIdToken(true);
                 const { data: signRes } = await mediaApi.getSignUpload(token, 'berita/headers');
-                if (!signRes.success) throw new Error("Gagal mendapatkan izin unggahan Header.");
+                if (!signRes.success) throw new Error('Gagal mendapatkan izin unggahan Header.');
 
                 headerUrl = await uploadToCloudinary(headerImage, 'berita/headers', signRes);
                 setHeaderUploading(false);
@@ -74,22 +103,23 @@ export default function BuatBeritaPage() {
 
             const excerpt = generateExcerpt(content);
 
-            await createArticle({
-                title,
-                content,
-                headerImage: headerUrl,
-                excerpt,
-                authorId: uid,
-                authorName: profile.displayName || 'Anggota LMP',
-                authorRole: profile.role === 'admin' ? 'admin' : 'member',
-                category,
-                status: 'published',
-            });
+            await apiClient.post(
+                '/api/posts',
+                {
+                    title: title.trim(),
+                    content: { html_body: content, excerpt, format: 'tiptap_html' },
+                    media: { header_image: { url: headerUrl, public_id: '' }, inline_assets: [] },
+                    category: category.toLowerCase(),
+                    status: 'published',
+                },
+                { headers: { Authorization: `Bearer ${token}` } }
+            );
 
+            setToast({ show: true, message: 'Berita berhasil diterbitkan.', type: 'success' });
             router.push('/berita');
         } catch (error) {
-            console.error('Error creating article:', error);
-            alert('Gagal menyimpan berita.');
+            console.error('Error creating post:', error);
+            setToast({ show: true, message: 'Gagal menyimpan berita. Pastikan Anda login sebagai admin.', type: 'error' });
         } finally {
             setIsSubmitting(false);
             setHeaderUploading(false);
@@ -217,6 +247,12 @@ export default function BuatBeritaPage() {
                     </div>
                 </div>
             </div>
+            <Toast
+                message={toast.message}
+                visible={toast.show}
+                type={toast.type}
+                onClose={() => setToast(t => ({ ...t, show: false }))}
+            />
         </div>
     );
 }

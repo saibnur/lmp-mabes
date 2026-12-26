@@ -9,11 +9,14 @@
     "frontend-admin"
   ],
   "scripts": {
-    "dev": "concurrently -n backend,user,admin -c blue,magenta,green \"npm run dev:backend\" \"npm run dev:user\" \"npm run dev:admin\"",
+    "dev": "npm run dev --workspace=frontend-user",
+    "dev:all": "concurrently -n backend,user,admin -c blue,magenta,green \"npm run dev:backend\" \"npm run dev:user\" \"npm run dev:admin\"",
     "dev:backend": "npm run dev --workspace=backend",
     "dev:user": "npm run dev --workspace=frontend-user",
     "dev:admin": "npm run dev --workspace=frontend-admin",
-    "build": "echo 'Build started for monorepo root' && npm run build --workspace=frontend-user && npm run build --workspace=frontend-admin",
+    "build": "npm --prefix frontend-user run build",
+    "start": "npm run start --workspace=frontend-user",
+    "lint": "npm run lint --workspace=frontend-user",
     "build:backend": "npm run build --workspace=backend",
     "build:user": "npm run build --workspace=frontend-user",
     "build:admin": "npm run build --workspace=frontend-admin"
@@ -23,7 +26,7 @@
   },
   "dependencies": {
     "cloudinary": "^2.9.0",
-    "dotenv": "^17.3.1",
+    "dotenv": "^16.4.7",
     "firebase-admin": "^13.7.0"
   }
 }

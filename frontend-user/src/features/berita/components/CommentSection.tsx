@@ -15,6 +15,7 @@ import { getComments, addComment, deleteComment } from '@/lib/postService';
 import { useUserProfile } from '@/store/UserProfileProvider';
 import type { PostComment } from '@/lib/types';
 import { Loader2, Send, Trash2, CornerDownRight } from 'lucide-react';
+import Toast from '@/app/components/Toast';
 
 interface CommentSectionProps {
     postId: string;
@@ -119,6 +120,7 @@ export default function CommentSection({ postId, onCountChange }: CommentSection
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [replyTo, setReplyTo] = useState<{ id: string; name: string } | null>(null);
     const [deletingId, setDeletingId] = useState<string | null>(null);
+    const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
     const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -161,7 +163,7 @@ export default function CommentSection({ postId, onCountChange }: CommentSection
         e.preventDefault();
         if (!body.trim() || isSubmitting) return;
         if (!uid) {
-            alert('Login terlebih dahulu untuk berkomentar');
+            setToast({ message: 'Login terlebih dahulu untuk berkomentar', type: 'error' });
             return;
         }
 
@@ -179,7 +181,10 @@ export default function CommentSection({ postId, onCountChange }: CommentSection
             setBody('');
             setReplyTo(null);
         } catch (err: any) {
-            alert(err?.response?.data?.message || 'Gagal mengirim komentar');
+            setToast({
+                message: err?.response?.data?.message || 'Gagal mengirim komentar',
+                type: 'error',
+            });
         } finally {
             setIsSubmitting(false);
         }
@@ -199,7 +204,7 @@ export default function CommentSection({ postId, onCountChange }: CommentSection
                 )
             );
         } catch {
-            alert('Gagal menghapus komentar');
+            setToast({ message: 'Gagal menghapus komentar', type: 'error' });
         } finally {
             setDeletingId(null);
         }
@@ -319,6 +324,12 @@ export default function CommentSection({ postId, onCountChange }: CommentSection
                     )}
                 </div>
             )}
+            <Toast
+                message={toast?.message ?? ''}
+                visible={!!toast}
+                type={toast?.type ?? 'error'}
+                onClose={() => setToast(null)}
+            />
         </section>
     );
 }

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { NikCheckResult } from '@/models/member.types';
 import { Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import toast from 'react-hot-toast';
 
 interface VerificationTableProps {
     duplicates: NikCheckResult[];
@@ -8,6 +9,19 @@ interface VerificationTableProps {
 }
 
 export default function VerificationTable({ duplicates, isLoading }: VerificationTableProps) {
+    const handleReviewNik = async (nik: string) => {
+        try {
+            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(nik);
+                toast.success(`NIK ${nik} disalin ke clipboard. Tinjau kasus di daftar member.`);
+                return;
+            }
+        } catch {
+            // Fallback jika izin clipboard ditolak browser
+        }
+        toast(`Tinjau kasus NIK ${nik} (salin manual jika diperlukan).`);
+    };
+
     if (isLoading) {
         return (
             <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border border-border-custom bg-surface-base">
@@ -65,7 +79,7 @@ export default function VerificationTable({ duplicates, isLoading }: Verificatio
                         <button
                             type="button"
                             className="w-full flex items-center justify-center rounded-lg bg-surface-hover px-4 py-2.5 text-sm font-medium text-white transition-all hover:bg-surface-hover/80 border border-border-custom/50 shadow-sm active:scale-[0.98]"
-                            onClick={() => alert(`Tinjau kasus NIK ${item.nik}`)}
+                            onClick={() => handleReviewNik(item.nik)}
                         >
                             Tinjau Kasus
                         </button>
@@ -116,7 +130,7 @@ export default function VerificationTable({ duplicates, isLoading }: Verificatio
                                     <button
                                         type="button"
                                         className="inline-flex items-center justify-center rounded-lg bg-surface-hover px-4 py-2 text-sm font-medium text-white transition-all hover:bg-surface-hover/80 hover:scale-[1.02] border border-border-custom/50 shadow-sm"
-                                        onClick={() => alert(`Tinjau kasus NIK ${item.nik}`)}
+                                        onClick={() => handleReviewNik(item.nik)}
                                     >
                                         Tinjau
                                     </button>

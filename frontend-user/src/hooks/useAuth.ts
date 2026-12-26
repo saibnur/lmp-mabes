@@ -1,14 +1,17 @@
 import { useState, useEffect } from 'react';
-import { getFirebaseAuth } from '@/lib/firebase';
+import { getFirebaseAuth, isFirebaseConfigured } from '@/lib/firebase';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 
 export function useAuth() {
     const [user, setUser] = useState<User | null>(null);
     const [uid, setUid] = useState<string | null>(null);
     const [idToken, setIdToken] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(() => isFirebaseConfigured());
 
     useEffect(() => {
+        if (!isFirebaseConfigured()) {
+            return;
+        }
         const auth = getFirebaseAuth();
         const unsubscribe = onAuthStateChanged(auth, async (user) => {
             if (user) {

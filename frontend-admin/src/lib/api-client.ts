@@ -4,8 +4,8 @@ import axios from 'axios';
  * Standard API Client for LMP Admin Dashboard.
  */
 
-const rawBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-const baseURL = rawBaseUrl.replace(/\/$/, '');
+const rawBaseUrl = process.env.NEXT_PUBLIC_API_URL || '';
+const baseURL = rawBaseUrl.replace(/\/+$/, '').replace(/\/api$/, '');
 
 export const apiClient = axios.create({
     baseURL,

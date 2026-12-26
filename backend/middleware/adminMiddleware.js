@@ -11,11 +11,17 @@ exports.verifyAdmin = async (req, res, next) => {
     }
 
     const token = authHeader.split('Bearer ')[1];
+    let decodedToken;
     try {
-        const decodedToken = await getAuth().verifyIdToken(token);
+        decodedToken = await getAuth().verifyIdToken(token);
         req.uid = decodedToken.uid;
         req.user = decodedToken;
+    } catch (error) {
+        console.error('[AdminMiddleware] Token verification error:', error);
+        return res.status(401).json({ success: false, message: 'ID Token tidak valid' });
+    }
 
+    try {
         // Check admin role in Firestore
         const db = getFirestore();
         const userDoc = await db.collection('users').doc(req.uid).get();
@@ -28,7 +34,7 @@ exports.verifyAdmin = async (req, res, next) => {
 
         next();
     } catch (error) {
-        console.error('[AdminMiddleware] Error:', error);
-        return res.status(401).json({ success: false, message: 'ID Token tidak valid' });
+        console.error('[AdminMiddleware] Firestore role check error:', error);
+        return res.status(500).json({ success: false, message: 'Gagal memverifikasi hak akses admin' });
     }
 };

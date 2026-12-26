@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import KtaCard from '@/features/kta/components/KtaCard';
 import { KtaCardConfig, DEFAULT_KTA_CONFIG, LayerConfig, TingkatConfig } from '@/features/kta/types/KtaCardConfig';
+import { getFirebaseAuth } from '@/lib/firebase';
 
 // ─── Utilities ────────────────────────────────────────────────────────────────
 
@@ -479,9 +480,17 @@ export default function KtaFormatEditorPage() {
         setSaving(true);
         try {
             const payload: KtaCardConfig = { ...config, _updatedAt: new Date().toISOString() };
+            const currentUser = getFirebaseAuth().currentUser;
+            if (!currentUser) {
+                throw new Error('Silakan login sebagai admin terlebih dahulu.');
+            }
+            const idToken = await currentUser.getIdToken();
             const res = await fetch('/api/kta-config', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${idToken}`,
+                },
                 body: JSON.stringify(payload),
             });
             if (!res.ok) {

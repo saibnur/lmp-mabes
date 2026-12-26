@@ -5,12 +5,6 @@ import { Search, X } from 'lucide-react';
 interface MemberSearchProps {
     value: string;
     onChange: (v: string) => void;
-    // Prop lama dipertahankan agar tidak breaking change,
-    // tapi tidak dipakai di UI — filtering dilakukan di viewmodel
-    email?: string;
-    onEmailChange?: (v: string) => void;
-    phone?: string;
-    onPhoneChange?: (v: string) => void;
 }
 
 export default function MemberSearch({ value, onChange }: MemberSearchProps) {

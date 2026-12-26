@@ -161,8 +161,6 @@ export function useMemberManager() {
         isError: query.isError,
         search,
         setSearch: (v: string) => { setSearch(v); setPage(1); },
-        searchEmail: '', setSearchEmail: (_: string) => { },
-        searchPhone: '', setSearchPhone: (_: string) => { },
         provinceId, regencyId, districtId, villageId,
         handleProvinceChange, handleRegencyChange,
         handleDistrictChange, handleVillageChange,

@@ -19,13 +19,14 @@ import {
 import { uploadToCloudinary } from '@/lib/cloudinary';
 import { getFirebaseAuth } from '@/lib/firebase';
 import { mediaApi } from '@/lib/api/media.api';
+import Toast from '@/app/components/Toast';
 
 interface BeritaEditorProps {
     content: string;
     onChange: (html: string) => void;
 }
 
-const MenuBar = ({ editor }: { editor: any }) => {
+const MenuBar = ({ editor, onError }: { editor: any; onError: (message: string) => void }) => {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [isUploading, setIsUploading] = useState(false);
 
@@ -53,7 +54,7 @@ const MenuBar = ({ editor }: { editor: any }) => {
             editor.chain().focus().setImage({ src: url }).run();
         } catch (error) {
             console.error('Error uploading inline image:', error);
-            alert('Gagal mengunggah gambar. Pastikan koneksi internet stabil.');
+            onError('Gagal mengunggah gambar. Pastikan koneksi internet stabil.');
         } finally {
             setIsUploading(false);
             if (fileInputRef.current) {
@@ -162,6 +163,7 @@ const MenuBar = ({ editor }: { editor: any }) => {
 };
 
 export default function BeritaEditor({ content, onChange }: BeritaEditorProps) {
+    const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
     const editor = useEditor({
         extensions: [
             StarterKit,
@@ -186,10 +188,19 @@ export default function BeritaEditor({ content, onChange }: BeritaEditorProps) {
 
     return (
         <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-sm focus-within:border-red-500 focus-within:ring-1 focus-within:ring-red-500 transition-all">
-            <MenuBar editor={editor} />
+            <MenuBar
+                editor={editor}
+                onError={(message) => setToast({ message, type: 'error' })}
+            />
             <div className="bg-white">
                 <EditorContent editor={editor} />
             </div>
+            <Toast
+                message={toast?.message ?? ''}
+                visible={!!toast}
+                type={toast?.type ?? 'error'}
+                onClose={() => setToast(null)}
+            />
         </div>
     );
 }

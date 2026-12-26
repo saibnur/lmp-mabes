@@ -27,10 +27,6 @@ export default function MembersPage() {
             <MemberSearch
                 value={vm.search}
                 onChange={vm.setSearch}
-                email={vm.searchEmail}
-                onEmailChange={vm.setSearchEmail}
-                phone={vm.searchPhone}
-                onPhoneChange={vm.setSearchPhone}
             />
 
             <RegionFilter

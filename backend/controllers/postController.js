@@ -118,28 +118,81 @@ function generateExcerpt(htmlBody, maxLength = 200) {
     return truncated + '…';
 }
 
+function isRegionPrefix(prefix, fullId) {
+    return (
+        typeof prefix === 'string' &&
+        typeof fullId === 'string' &&
+        prefix.length > 0 &&
+        prefix !== '00' &&
+        fullId.length >= prefix.length &&
+        fullId.startsWith(prefix)
+    );
+}
+
+async function resolveCallerContext(db, uid) {
+    if (!uid) {
+        return { uid: null, role: null, regionId: null, regionLevel: null };
+    }
+    const userDoc = await db.collection('users').doc(uid).get();
+    const userData = userDoc.exists ? userDoc.data() || {} : {};
+    return {
+        uid,
+        role: userData.role || 'member',
+        regionId: userData?.kepengurusan?.region_id || '00',
+        regionLevel: userData?.kepengurusan?.level || 'pusat',
+    };
+}
+
+function canReadPost(postData, ctx) {
+    if (!postData) return false;
+    const isAdminOrAuthor =
+        ctx.uid && (ctx.role === 'admin' || postData?.author?.uid === ctx.uid);
+
+    if (postData.status !== 'published' && !isAdminOrAuthor) {
+        return false;
+    }
+
+    const v = postData.visibility;
+    // Guest (belum login): hanya boleh membaca berita published berskala nasional
+    if (!ctx.uid) {
+        return postData.status === 'published' && v?.scope === 'national';
+    }
+
+    if (isAdminOrAuthor) return true;
+    if (!v) return false;
+    if (v.scope === 'national') return true;
+    if (ctx.regionLevel === 'pusat') return true;
+    if (v.region_id === ctx.regionId) return true;
+    if (v.visible_to_ancestors && isRegionPrefix(ctx.regionId, v.region_id)) return true;
+    if (v.visible_to_descendants && isRegionPrefix(v.region_id, ctx.regionId)) return true;
+    return false;
+}
+
 // ─── CONTROLLERS ─────────────────────────────────────────────────────────────
 
 /**
  * GET /api/posts/pinned
- * Returns the first pinned + published post (for Hero card on feed page).
+ * Returns the first visible pinned + published post (for Hero card on feed page).
  */
 exports.getPinnedPost = async (req, res) => {
     try {
         const db = getFirestore();
+        const ctx = await resolveCallerContext(db, req.uid || null);
+        const fetchLimit = ctx.uid ? 10 : 20;
+
         const snapshot = await db.collection(COLLECTION)
             .where('status', '==', 'published')
             .where('is_pinned', '==', true)
             .orderBy('created_at', 'desc')
-            .limit(1)
+            .limit(fetchLimit)
             .get();
 
-        if (snapshot.empty) {
+        const visibleDoc = snapshot.docs.find((d) => canReadPost(d.data(), ctx));
+        if (!visibleDoc) {
             return res.json({ success: true, post: null });
         }
 
-        const doc = snapshot.docs[0];
-        res.json({ success: true, post: { id: doc.id, ...doc.data() } });
+        res.json({ success: true, post: { id: visibleDoc.id, ...visibleDoc.data() } });
     } catch (error) {
         console.error('[getPinnedPost]', error);
         res.status(500).json({ success: false, message: error.message });
@@ -148,20 +201,26 @@ exports.getPinnedPost = async (req, res) => {
 
 /**
  * GET /api/posts/trending
- * Returns top 5 published posts sorted by view_count descending.
+ * Returns top published posts visible to the caller sorted by view_count descending.
  */
 exports.getTrendingPosts = async (req, res) => {
     try {
         const db = getFirestore();
+        const ctx = await resolveCallerContext(db, req.uid || null);
         const limit = Math.min(parseInt(req.query.limit) || 5, 10);
+        const fetchLimit = Math.min(limit * 4, 40);
 
         const snapshot = await db.collection(COLLECTION)
             .where('status', '==', 'published')
             .orderBy('metrics.view_count', 'desc')
-            .limit(limit)
+            .limit(fetchLimit)
             .get();
 
-        const posts = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const posts = snapshot.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .filter((post) => canReadPost(post, ctx))
+            .slice(0, limit);
+
         res.json({ success: true, posts });
     } catch (error) {
         console.error('[getTrendingPosts]', error);
@@ -177,17 +236,7 @@ exports.getTrendingPosts = async (req, res) => {
 exports.getPosts = async (req, res) => {
     try {
         const db = getFirestore();
-        const uid = req.uid; // null if unauthenticated (verifyTokenOptional)
-
-        // Resolve caller's region — skip for guests
-        let userRegionId = null;
-        let userRegionLevel = null;
-        if (uid) {
-            const userDoc = await db.collection('users').doc(uid).get();
-            const userData = userDoc.exists ? userDoc.data() : {};
-            userRegionId = userData?.kepengurusan?.region_id || '00';
-            userRegionLevel = userData?.kepengurusan?.level || 'pusat';
-        }
+        const ctx = await resolveCallerContext(db, req.uid || null);
 
         const pageSize = Math.min(parseInt(req.query.limit) || DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
         const category = req.query.category || null;
@@ -223,21 +272,7 @@ exports.getPosts = async (req, res) => {
         // Filter by visibility (region-scoped for members; national-only for guests)
         const posts = docs
             .map((d) => ({ id: d.id, ...d.data() }))
-            .filter((post) => {
-                const v = post.visibility;
-                if (!v) return true;
-                // Guests: only national posts
-                if (!uid) return v.scope === 'national';
-                // Authenticated members: full region logic
-                if (v.scope === 'national') return true;
-                if (userRegionLevel === 'pusat') return true;
-                if (v.region_id === userRegionId) return true;
-                // Ancestor sees descendant posts
-                if (v.visible_to_ancestors && v.region_id?.startsWith(userRegionId)) return true;
-                // Descendant sees ancestor posts
-                if (v.visible_to_descendants && userRegionId?.startsWith(v.region_id)) return true;
-                return false;
-            });
+            .filter((post) => canReadPost(post, ctx));
 
         const nextCursor = hasMore ? docs[docs.length - 1].id : null;
 
@@ -251,7 +286,7 @@ exports.getPosts = async (req, res) => {
 
 /**
  * GET /api/posts/:postId
- * Single post. Also increments view_count atomically.
+ * Single post. Checks visibility before returning and incrementing view_count.
  */
 exports.getPostById = async (req, res) => {
     try {
@@ -264,12 +299,25 @@ exports.getPostById = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Post tidak ditemukan' });
         }
 
+        const postData = postDoc.data();
+        const ctx = await resolveCallerContext(db, req.uid || null);
+
+        if (!canReadPost(postData, ctx)) {
+            if (postData.status !== 'published') {
+                return res.status(404).json({ success: false, message: 'Post tidak ditemukan' });
+            }
+            return res.status(403).json({
+                success: false,
+                message: 'Silakan masuk untuk melihat artikel wilayah ini',
+            });
+        }
+
         // Increment view_count (fire-and-forget, don't block response)
         postRef.update({
             'metrics.view_count': admin.firestore.FieldValue.increment(1),
         }).catch((err) => console.error('[getPostById] view_count increment error:', err));
 
-        res.json({ success: true, post: { id: postDoc.id, ...postDoc.data() } });
+        res.json({ success: true, post: { id: postDoc.id, ...postData } });
     } catch (error) {
         console.error('[getPostById]', error);
         res.status(500).json({ success: false, message: error.message });

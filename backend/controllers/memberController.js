@@ -1,8 +1,6 @@
 const { getFirestore, getFirebaseAdmin } = require('../config/firebase');
 const regionalService = require('../services/regionalService');
 
-const db = getFirestore();
-
 /**
  * Controller for Member/Profile related operations
  */
@@ -43,6 +41,7 @@ exports.checkNik = async (req, res) => {
     }
 
     try {
+        const db = getFirestore();
         const snapshot = await db.collection('users')
             .where('nik', '==', nik)
             .limit(1)
@@ -84,6 +83,7 @@ exports.updateProfile = async (req, res) => {
         return res.status(400).json({ success: false, message: 'Data Wilayah Desa wajib diisi sebelum menyimpan profil' });
     }
 
+    const db = getFirestore();
     const userRef = db.collection('users').doc(req.uid);
 
     try {
@@ -113,13 +113,15 @@ exports.updateProfile = async (req, res) => {
         let generatedKta = userData.no_kta || null;
 
         await db.runTransaction(async (transaction) => {
-            // Re-read user doc inside transaction to ensure atomic consistency
+            // Semua pembacaan (transaction.get) dilakukan sebelum penulisan
             const txUserDoc = await transaction.get(userRef);
             if (!txUserDoc.exists) {
                 throw new Error('User tidak ditemukan saat update profil');
             }
 
             const txUserData = txUserDoc.data();
+            let counterRef = null;
+            let nextSequence = null;
 
             // ONLY generate KTA if not already issued
             if (!txUserData.no_kta) {
@@ -129,35 +131,52 @@ exports.updateProfile = async (req, res) => {
                     throw new Error(`Data wilayah tidak valid (village_id: ${village_id})`);
                 }
 
-                // Query for the latest KTA sequence in the same village OUTSIDE the transaction for scalability
-                // The transaction simply prevents concurrent writes to this user doc but does not lock the entire collection
-                // Since this uses sequential incremental numbering, we'll fetch the highest sequence.
-                const villageUsersSnap = await db.collection('users')
-                    .where('organization.village_id', '==', village_id)
-                    .where('no_kta', '!=', null)
-                    .orderBy('no_kta', 'desc')
-                    .limit(1)
-                    .get();
+                counterRef = db.collection('kta_counters').doc(village_id);
+                const counterDoc = await transaction.get(counterRef);
 
-                let sequence = 1;
-                if (!villageUsersSnap.empty) {
-                    const lastKta = villageUsersSnap.docs[0].data().no_kta;
-                    if (lastKta && lastKta.includes('.')) {
-                        const parts = lastKta.split('.');
-                        const lastSeq = parseInt(parts[parts.length - 1], 10);
-                        if (!isNaN(lastSeq)) {
-                            sequence = lastSeq + 1;
+                if (counterDoc.exists && typeof counterDoc.data().lastSequence === 'number') {
+                    nextSequence = counterDoc.data().lastSequence + 1;
+                } else {
+                    // Seed awal dari nomor KTA tertinggi yang sudah ada di desa ini
+                    const villageUsersQuery = db.collection('users')
+                        .where('organization.village_id', '==', village_id)
+                        .where('no_kta', '!=', null)
+                        .orderBy('no_kta', 'desc')
+                        .limit(1);
+                    const villageUsersSnap = await transaction.get(villageUsersQuery);
+
+                    let lastSeq = 0;
+                    if (!villageUsersSnap.empty) {
+                        const lastKta = villageUsersSnap.docs[0].data().no_kta;
+                        if (lastKta && lastKta.includes('.')) {
+                            const parts = lastKta.split('.');
+                            const parsedSeq = parseInt(parts[parts.length - 1], 10);
+                            if (!isNaN(parsedSeq)) {
+                                lastSeq = parsedSeq;
+                            }
                         }
                     }
+                    nextSequence = lastSeq + 1;
                 }
 
-                const paddedSeq = sequence.toString().padStart(4, '0');
+                const paddedSeq = nextSequence.toString().padStart(4, '0');
                 const v = village_id;
                 const formattedVillage = `${v.slice(0, 2)}.${v.slice(2, 4)}.${v.slice(4, 6)}.${v.slice(6)}`;
                 generatedKta = `${formattedVillage}.${paddedSeq}`;
+            }
 
-                // Write audit log inside transaction isn't currently supported by Firestore node SDK unless we pass the ref.
-                // We'll write it outside the transaction below, which is acceptable since it's just an audit record.
+            // Penulisan atomik setelah seluruh pembacaan selesai
+            const serverTs = getFirebaseAdmin().firestore.FieldValue.serverTimestamp();
+            if (counterRef && nextSequence !== null) {
+                transaction.set(
+                    counterRef,
+                    {
+                        village_id: organization.village_id,
+                        lastSequence: nextSequence,
+                        updatedAt: serverTs,
+                    },
+                    { merge: true }
+                );
             }
 
             const updatePayload = {
@@ -173,7 +192,7 @@ exports.updateProfile = async (req, res) => {
                     updatedAt: new Date().toISOString()
                 },
                 profileComplete: true,
-                updatedAt: getFirebaseAdmin().firestore.FieldValue.serverTimestamp()
+                updatedAt: serverTs
             };
 
             transaction.update(userRef, updatePayload);
@@ -196,11 +215,13 @@ exports.updateProfile = async (req, res) => {
             timestamp: getFirebaseAdmin().firestore.FieldValue.serverTimestamp()
         });
 
+        const { passwordHash: _passwordHash, ...safeUserData } = userData;
+
         res.status(200).json({
             success: true,
             message: 'Profil berhasil disimpan dan nomor KTA telah dibuat. Lanjutkan ke pembayaran untuk aktivasi layar KTA.',
             data: {
-                ...userData,
+                ...safeUserData,
                 displayName: fullName.trim(),
                 nik,
                 no_kta: generatedKta,
@@ -216,11 +237,13 @@ exports.updateProfile = async (req, res) => {
 // GET /api/members/profile
 exports.getProfile = async (req, res) => {
     try {
+        const db = getFirestore();
         const userDoc = await db.collection('users').doc(req.uid).get();
         if (!userDoc.exists) {
             return res.status(404).json({ success: false, message: 'Profil tidak ditemukan' });
         }
-        res.status(200).json({ success: true, data: userDoc.data() });
+        const { passwordHash: _passwordHash, ...safeData } = userDoc.data() || {};
+        res.status(200).json({ success: true, data: safeData });
     } catch (error) {
         console.error('[MemberController] Get profile error:', error);
         res.status(500).json({ success: false, message: 'Gagal mengambil data profil' });

@@ -2,10 +2,11 @@ import axios from 'axios';
 
 /**
  * API Client standard untuk LMP Superapp.
- * Secara otomatis menggunakan NEXT_PUBLIC_API_URL sebagai base.
+ * Secara otomatis menggunakan NEXT_PUBLIC_API_URL sebagai base,
+ * atau same-origin Next.js API routes jika env tidak diset.
  */
-const rawBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-const baseURL = rawBaseUrl.replace(/\/$/, '');
+const rawBaseUrl = process.env.NEXT_PUBLIC_API_URL || '';
+const baseURL = rawBaseUrl.replace(/\/+$/, '').replace(/\/api$/, '');
 
 export const apiClient = axios.create({
     baseURL,

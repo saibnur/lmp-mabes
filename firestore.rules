@@ -33,21 +33,32 @@ service cloud.firestore {
       return u.get('kepengurusan', {}).get('level', 'pusat');
     }
 
+    // Safe prefix match without regex injection, empty string, or national '00' wildcard
+    function isRegionPrefix(prefix, fullId) {
+      return prefix is string
+        && fullId is string
+        && prefix.size() > 0
+        && prefix != '00'
+        && fullId.size() >= prefix.size()
+        && fullId[0:prefix.size()] == prefix;
+    }
+
     // Check if the calling user's region allows reading this post
     function canViewPost(postData) {
       let v = postData.visibility;
+      let userRegionId = getUserRegionId();
       // National posts: everyone can see
       return v.scope == 'national'
         // Same region
-        || v.region_id == getUserRegionId()
+        || v.region_id == userRegionId
         // Pusat sees everything
         || getUserRegionLevel() == 'pusat'
         // Ancestor (e.g. provinsi admin) seeing descendant (kab_kota) post
         || (v.get('visible_to_ancestors', false) == true
-            && v.region_id.matches(getUserRegionId() + '.*'))
+            && isRegionPrefix(userRegionId, v.region_id))
         // Descendant seeing ancestor post
         || (v.get('visible_to_descendants', false) == true
-            && getUserRegionId().matches(v.region_id + '.*'));
+            && isRegionPrefix(v.region_id, userRegionId));
     }
 
     // Admin can post in their own region or anywhere if pusat
@@ -134,8 +145,18 @@ service cloud.firestore {
     // ══════════════════════════════════════════════════════════════
 
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow write: if isOwner(userId) || isAdmin();
+      allow read: if isAuthenticated() && (isOwner(userId) || isAdmin());
+      allow create: if isAdmin()
+        || (isAuthenticated() && isOwner(userId)
+            && !request.resource.data.keys().hasAny([
+              'role', 'membershipStatus', 'membershipExpiry', 'isPaid', 'no_kta', 'passwordHash'
+            ]));
+      allow update: if isAdmin()
+        || (isAuthenticated() && isOwner(userId)
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'role', 'membershipStatus', 'membershipExpiry', 'isPaid', 'no_kta', 'passwordHash'
+            ]));
+      allow delete: if isAdmin();
     }
 
     // ══════════════════════════════════════════════════════════════
@@ -155,8 +176,16 @@ service cloud.firestore {
     match /notifications/{userId}/items/{notifId} {
       allow read, delete: if isAuthenticated() && request.auth.uid == userId;
       allow update: if isAuthenticated() && request.auth.uid == userId
-                    && request.resource.data.keys().hasOnly(['read']); // only allow marking read
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']); // only allow marking read
       allow create: if false; // server-side only
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // KTA COUNTERS — Server-only atomic sequence counters
+    // ══════════════════════════════════════════════════════════════
+
+    match /kta_counters/{villageId} {
+      allow read, write: if false; // Admin SDK only
     }
   }
 }

@@ -132,25 +132,23 @@ exports.midtransWebhook = async (req, res) => {
         // 1. Verifikasi Signature Key
         // SHA512(order_id + status_code + gross_amount + server_key)
         const serverKey = process.env.MIDTRANS_SERVER_KEY;
-        const stringToHash = order_id + status_code + gross_amount + serverKey;
-        const hashed = crypto.createHash('sha512').update(stringToHash).digest('hex');
+        if (!serverKey || !order_id || !status_code || gross_amount === undefined || !signature_key) {
+            console.warn('[Payment Webhook] Missing required signature fields');
+            return res.status(400).json({ success: false, message: 'Missing required signature fields' });
+        }
 
-        if (hashed !== signature_key) {
+        const stringToHash = String(order_id) + String(status_code) + String(gross_amount) + serverKey;
+        const hashed = crypto.createHash('sha512').update(stringToHash).digest('hex');
+        const hashedBuf = Buffer.from(hashed, 'utf8');
+        const sigBuf = Buffer.from(String(signature_key), 'utf8');
+
+        if (hashedBuf.length !== sigBuf.length || !crypto.timingSafeEqual(hashedBuf, sigBuf)) {
             console.warn('[Payment Webhook] Invalid Signature Key');
             return res.status(403).json({ success: false, message: 'Invalid Signature Key' });
         }
 
         const db = getFirestore();
-        const transactionRef = db.collection('transactions').doc(order_id);
-        const transactionDoc = await transactionRef.get();
-
-        if (!transactionDoc.exists) {
-            console.warn(`[Payment Webhook] Transaction ${order_id} not found`);
-            return res.status(404).json({ success: false, message: 'Transaction not found' });
-        }
-
-        const transactionData = transactionDoc.data();
-        const uid = transactionData.uid;
+        const transactionRef = db.collection('transactions').doc(String(order_id));
 
         let finalStatus = 'pending';
 
@@ -169,42 +167,85 @@ exports.midtransWebhook = async (req, res) => {
             finalStatus = 'pending';
         }
 
-        // 3. Update Status Transaksi
-        await transactionRef.update({
-            status: finalStatus,
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            midtransRawResponse: data
-        });
+        const expiryDate = new Date();
+        expiryDate.setFullYear(expiryDate.getFullYear() + 2);
+        const expiryTimestamp = admin.firestore.Timestamp.fromDate(expiryDate);
 
-        // 4. Update User jika sukses
-        if (finalStatus === 'success') {
-            const expiryDate = new Date();
-            expiryDate.setFullYear(expiryDate.getFullYear() + 2);
-            const expiryTimestamp = admin.firestore.Timestamp.fromDate(expiryDate);
+        let txOutcome = null;
 
-            // Directly activate membership (KTA is already generated at Step 2)
-            await db.collection('users').doc(uid).update({
-                role: 'member',
-                status: 'active',
-                membershipStatus: 'active',
-                membershipExpiry: expiryTimestamp,
-                lastPaymentDate: admin.firestore.FieldValue.serverTimestamp(),
-                orderId: order_id,
-                updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        // 3. Atomic Transaction + Idempotency Check (semua baca sebelum tulis)
+        await db.runTransaction(async (txn) => {
+            const transactionDoc = await txn.get(transactionRef);
+            if (!transactionDoc.exists) {
+                txOutcome = { notFound: true };
+                return;
+            }
+
+            const transactionData = transactionDoc.data();
+            const uid = transactionData.uid;
+
+            // Idempotency: jangan proses ulang transaksi yang sudah sukses
+            if (transactionData.status === 'success') {
+                txOutcome = { alreadyProcessed: true, uid, orderId: order_id };
+                return;
+            }
+
+            const userRef = db.collection('users').doc(uid);
+            const userDoc = finalStatus === 'success' ? await txn.get(userRef) : null;
+
+            txn.update(transactionRef, {
+                status: finalStatus,
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                midtransRawResponse: data
             });
 
-            const userDoc = await db.collection('users').doc(uid).get();
-            const userData = userDoc.exists ? userDoc.data() : {};
-            const generatedKta = userData.no_kta || null;
+            if (finalStatus === 'success') {
+                const userData = userDoc && userDoc.exists ? userDoc.data() : {};
+                const userUpdate = {
+                    status: 'active',
+                    membershipStatus: 'active',
+                    membershipExpiry: expiryTimestamp,
+                    lastPaymentDate: admin.firestore.FieldValue.serverTimestamp(),
+                    orderId: order_id,
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+                };
+                if (!userData.role) {
+                    userUpdate.role = 'member';
+                }
 
-            console.log(`[Webhook] Membership activated for uid=${uid}. Existing KTA: ${generatedKta || 'N/A'}`);
+                // Directly activate membership (KTA is already generated at Step 2)
+                txn.update(userRef, userUpdate);
+
+                txOutcome = {
+                    activated: true,
+                    uid,
+                    generatedKta: userData.no_kta || null,
+                    customerDetails: transactionData.customerDetails || {}
+                };
+            } else {
+                txOutcome = { updated: true, uid, finalStatus };
+            }
+        });
+
+        if (txOutcome?.notFound) {
+            console.warn(`[Payment Webhook] Transaction ${order_id} not found`);
+            return res.status(404).json({ success: false, message: 'Transaction not found' });
+        }
+
+        if (txOutcome?.alreadyProcessed) {
+            console.log(`[Payment Webhook] Duplicate notification ignored for already-settled order_id=${order_id}`);
+            return res.status(200).json({ status: 'OK', alreadyProcessed: true });
+        }
+
+        if (txOutcome?.activated) {
+            console.log(`[Webhook] Membership activated for uid=${txOutcome.uid}. Existing KTA: ${txOutcome.generatedKta || 'N/A'}`);
 
             // Kirim Notifikasi WA via Fonnte (dengan no_kta yang sudah ada)
             await sendWaNotification(
-                transactionData.customerDetails.phone,
-                transactionData.customerDetails.name,
+                txOutcome.customerDetails.phone,
+                txOutcome.customerDetails.name,
                 expiryDate,
-                generatedKta
+                txOutcome.generatedKta
             );
         }
 
@@ -213,6 +254,65 @@ exports.midtransWebhook = async (req, res) => {
     } catch (error) {
         console.error('Error in payment webhook:', error);
         res.status(500).json({ success: false, message: 'Internal Server Error' });
+    }
+};
+
+/**
+ * Get Transaction Status
+ * GET /api/payment/status/:orderId
+ * Private — hanya pemilik order atau admin.
+ */
+exports.getTransactionStatus = async (req, res) => {
+    try {
+        const { orderId } = req.params;
+        if (!orderId || !String(orderId).trim()) {
+            return res.status(400).json({ success: false, message: 'orderId wajib diisi' });
+        }
+
+        const cleanOrderId = String(orderId).trim();
+        const db = getFirestore();
+
+        let orderDoc = await db.collection('transactions').doc(cleanOrderId).get();
+        let source = 'midtrans';
+
+        if (!orderDoc.exists) {
+            orderDoc = await db.collection('payment_confirmations').doc(cleanOrderId).get();
+            source = 'manual';
+        }
+
+        if (!orderDoc.exists) {
+            return res.status(404).json({ success: false, message: 'Transaksi tidak ditemukan' });
+        }
+
+        const orderData = orderDoc.data() || {};
+
+        if (orderData.uid !== req.uid) {
+            const callerDoc = await db.collection('users').doc(req.uid).get();
+            const isAdmin = callerDoc.exists && callerDoc.data()?.role === 'admin';
+            if (!isAdmin) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Akses ditolak. Anda tidak berhak melihat transaksi ini.',
+                });
+            }
+        }
+
+        const toIso = (ts) => (ts && typeof ts.toDate === 'function' ? ts.toDate().toISOString() : null);
+
+        return res.status(200).json({
+            success: true,
+            data: {
+                orderId: orderData.orderId || orderDoc.id,
+                status: orderData.status || 'pending',
+                grossAmount: orderData.grossAmount ?? null,
+                paymentMethod: orderData.paymentMethod || source,
+                createdAt: toIso(orderData.createdAt),
+                updatedAt: toIso(orderData.updatedAt),
+            },
+        });
+    } catch (error) {
+        console.error('[Payment] getTransactionStatus error:', error);
+        return res.status(500).json({ success: false, message: 'Gagal memeriksa status transaksi' });
     }
 };
 

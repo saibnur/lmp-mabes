@@ -26,7 +26,7 @@ const MEMBERSHIP_AMOUNT = 25000;
  * Kembalikan mode pembayaran saat ini. Public endpoint.
  */
 exports.getPaymentMode = (req, res) => {
-    res.json({ success: true, mode: process.env.PAYMENT_MODE || 'midtrans' });
+    res.json({ success: true, mode: process.env.PAYMENT_MODE || 'manual' });
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -62,10 +62,16 @@ async function expireStaleOrders(db) {
 // GAP #3 FIX: Status 'expired' tidak dianggap konflik (hanya pending & submitted hari ini).
 // ─────────────────────────────────────────────────────────────────────────────
 async function generateUniqueCode(db) {
-    // Hitung batas awal hari ini (WIB = UTC+7 → offset 7 jam)
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayStartTs = admin.firestore.Timestamp.fromDate(todayStart);
+    // Hitung batas awal hari ini secara eksplisit ke WIB (UTC+7), bebas dari timezone server
+    const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+    const nowWib = new Date(Date.now() + WIB_OFFSET_MS);
+    const todayStartUtcMs = Date.UTC(
+        nowWib.getUTCFullYear(),
+        nowWib.getUTCMonth(),
+        nowWib.getUTCDate(),
+        0, 0, 0, 0
+    ) - WIB_OFFSET_MS;
+    const todayStartTs = admin.firestore.Timestamp.fromMillis(todayStartUtcMs);
 
     // GAP #2: max 10x sesuai spec
     const MAX_ATTEMPTS = 10;
@@ -410,79 +416,122 @@ exports.approveOrRejectPayment = async (req, res) => {
             });
         }
 
-        const orderDoc = await db.collection('payment_confirmations').doc(orderId).get();
-        if (!orderDoc.exists) {
-            return res.status(404).json({ success: false, message: 'Order tidak ditemukan.' });
-        }
+        const orderRef = db.collection('payment_confirmations').doc(orderId);
+        let outcome = null;
 
-        const orderData = orderDoc.data();
-        const uid = orderData.uid;
+        await db.runTransaction(async (txn) => {
+            const orderDoc = await txn.get(orderRef);
+            if (!orderDoc.exists) {
+                outcome = { status: 404, message: 'Order tidak ditemukan.' };
+                return;
+            }
+
+            const orderData = orderDoc.data();
+            if (orderData.status === 'approved' || orderData.status === 'rejected') {
+                outcome = {
+                    status: 409,
+                    message: `Order sudah diproses dengan status '${orderData.status}'.`,
+                };
+                return;
+            }
+            if (orderData.status !== 'submitted') {
+                outcome = {
+                    status: 400,
+                    message: `Order dengan status '${orderData.status}' tidak dapat diverifikasi.`,
+                };
+                return;
+            }
+
+            const uid = orderData.uid;
+            const userRef = db.collection('users').doc(uid);
+            const userDoc = await txn.get(userRef);
+            if (!userDoc.exists) {
+                outcome = { status: 404, message: 'Data user untuk order ini tidak ditemukan.' };
+                return;
+            }
+            const userData = userDoc.data();
+
+            if (action === 'approve') {
+                txn.update(orderRef, {
+                    status: 'approved',
+                    adminNote: reason || '',
+                    approvedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                const expiryDate = new Date();
+                expiryDate.setFullYear(expiryDate.getFullYear() + 2);
+                const expiryTimestamp = admin.firestore.Timestamp.fromDate(expiryDate);
+
+                const userUpdate = {
+                    status: 'active',
+                    membershipStatus: 'active',
+                    membershipExpiry: expiryTimestamp,
+                    lastPaymentDate: admin.firestore.FieldValue.serverTimestamp(),
+                    orderId: orderId,
+                    paymentMethod: 'manual_transfer',
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                };
+                if (!userData.role) {
+                    userUpdate.role = 'member';
+                }
+                txn.update(userRef, userUpdate);
+
+                const txnRef = db.collection('transactions').doc(orderId);
+                txn.set(txnRef, {
+                    uid,
+                    orderId,
+                    grossAmount: orderData.grossAmount,
+                    uniqueCode: orderData.uniqueCode || null,
+                    baseAmount: orderData.baseAmount || MEMBERSHIP_AMOUNT,
+                    status: 'success',
+                    paymentMethod: 'manual_transfer',
+                    customerDetails: orderData.customerDetails,
+                    approvedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    createdAt: orderData.createdAt,
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                }, { merge: true });
+
+                outcome = {
+                    status: 200,
+                    message: 'Pembayaran disetujui. Keanggotaan user telah diaktifkan.',
+                    uid,
+                };
+            } else if (action === 'reject') {
+                txn.update(orderRef, {
+                    status: 'rejected',
+                    adminNote: reason.trim(),
+                    rejectedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                txn.update(userRef, {
+                    membershipStatus: 'pending',
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                outcome = {
+                    status: 200,
+                    message: 'Pembayaran ditolak. User dapat mengirim ulang konfirmasi.',
+                    uid,
+                };
+            }
+        });
+
+        if (outcome.status !== 200) {
+            return res.status(outcome.status).json({ success: false, message: outcome.message });
+        }
 
         if (action === 'approve') {
-            await db.collection('payment_confirmations').doc(orderId).update({
-                status: 'approved',
-                adminNote: reason || '',
-                approvedAt: admin.firestore.FieldValue.serverTimestamp(),
-                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
-
-            const expiryDate = new Date();
-            expiryDate.setFullYear(expiryDate.getFullYear() + 2);
-            const expiryTimestamp = admin.firestore.Timestamp.fromDate(expiryDate);
-
-            await db.collection('users').doc(uid).update({
-                role: 'member',
-                status: 'active',
-                membershipStatus: 'active',
-                membershipExpiry: expiryTimestamp,
-                lastPaymentDate: admin.firestore.FieldValue.serverTimestamp(),
-                orderId: orderId,
-                paymentMethod: 'manual_transfer',
-                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
-
-            await db.collection('transactions').doc(orderId).set({
-                uid,
-                orderId,
-                grossAmount: orderData.grossAmount,
-                uniqueCode: orderData.uniqueCode || null,
-                baseAmount: orderData.baseAmount || MEMBERSHIP_AMOUNT,
-                status: 'success',
-                paymentMethod: 'manual_transfer',
-                customerDetails: orderData.customerDetails,
-                approvedAt: admin.firestore.FieldValue.serverTimestamp(),
-                createdAt: orderData.createdAt,
-                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            }, { merge: true });
-
-            console.log(`[Manual Payment] Order ${orderId} APPROVED. Membership activated for uid=${uid}`);
-
-            return res.status(200).json({
-                success: true,
-                message: 'Pembayaran disetujui. Keanggotaan user telah diaktifkan.',
-            });
-        }
-
-        if (action === 'reject') {
-            await db.collection('payment_confirmations').doc(orderId).update({
-                status: 'rejected',
-                adminNote: reason.trim(),
-                rejectedAt: admin.firestore.FieldValue.serverTimestamp(),
-                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
-
-            await db.collection('users').doc(uid).update({
-                membershipStatus: 'pending',
-                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
-
+            console.log(`[Manual Payment] Order ${orderId} APPROVED. Membership activated for uid=${outcome.uid}`);
+        } else {
             console.log(`[Manual Payment] Order ${orderId} REJECTED. Reason: ${reason}`);
-
-            return res.status(200).json({
-                success: true,
-                message: 'Pembayaran ditolak. User dapat mengirim ulang konfirmasi.',
-            });
         }
+
+        return res.status(200).json({
+            success: true,
+            message: outcome.message,
+        });
     } catch (error) {
         console.error('[Manual Payment] approveOrRejectPayment error:', error);
         res.status(500).json({ success: false, message: 'Gagal memproses: ' + error.message });

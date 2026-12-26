@@ -3,13 +3,14 @@
 import Link from 'next/link';
 import { MapPin, Phone, Mail } from 'lucide-react';
 import { useState, useEffect } from 'react';
-import { getFirebaseAuth } from '@/lib/firebase';
+import { getFirebaseAuth, isFirebaseConfigured } from '@/lib/firebase';
 import { User } from 'firebase/auth';
 
 export default function Footer() {
   const [user, setUser] = useState<User | null>(null);
 
   useEffect(() => {
+    if (!isFirebaseConfigured()) return;
     const auth = getFirebaseAuth();
     const unsubscribe = auth.onAuthStateChanged((u) => {
       setUser(u);

@@ -23,6 +23,7 @@ import confetti from 'canvas-confetti';
 import { QRCodeSVG } from 'qrcode.react';
 import KtaCard from '@/features/kta/components/KtaCard';
 import { KtaCardConfig, DEFAULT_KTA_CONFIG } from '@/features/kta/types/KtaCardConfig';
+import Toast from '@/app/components/Toast';
 
 export default function StatusKeanggotaanPage() {
     const router = useRouter();
@@ -32,6 +33,11 @@ export default function StatusKeanggotaanPage() {
     const ktaCardRef = useRef<HTMLDivElement>(null);
     const [downloading, setDownloading] = useState(false);
     const [ktaConfig, setKtaConfig] = useState<KtaCardConfig>(DEFAULT_KTA_CONFIG);
+    const [toast, setToast] = useState<{ show: boolean; message: string; type: 'success' | 'error' }>({
+        show: false,
+        message: '',
+        type: 'error',
+    });
 
     // Load KTA config dari /api/kta-config
     useEffect(() => {
@@ -126,7 +132,7 @@ export default function StatusKeanggotaanPage() {
             link.click();
         } catch (e) {
             console.error('Download KTA error:', e);
-            alert('Gagal mengunduh KTA. Silakan coba lagi.');
+            setToast({ show: true, message: 'Gagal mengunduh KTA. Silakan coba lagi.', type: 'error' });
         } finally {
             document.body.removeChild(offscreenWrapper);
             setDownloading(false);
@@ -147,23 +153,9 @@ export default function StatusKeanggotaanPage() {
                         const data = docSnap.data();
                         setUserDoc(data);
 
-                        const now = new Date();
-                        const expiryDate = data.membershipExpiry instanceof Timestamp
-                            ? data.membershipExpiry.toDate()
-                            : null;
-
-                        // Auto-expiry logic
-                        if (expiryDate && expiryDate <= now && data.membershipStatus === 'active') {
-                            console.log("Membership expired, updating Firestore...");
-                            await updateDoc(userRef, {
-                                membershipStatus: 'expired',
-                                updatedAt: Timestamp.now()
-                            });
-                            router.replace('/dashboard/pembayaran');
-                            return;
-                        }
-
-                        // Redirect if not active
+                        // Redirect only if status from server is not active (pending/expired)
+                        // Jika membershipExpiry sudah lewat namun server masih 'active',
+                        // tampilkan label "Kedaluwarsa" di layar saja tanpa updateDoc dari browser.
                         if (data.membershipStatus !== 'active') {
                             router.replace('/dashboard/pembayaran');
                             return;
@@ -229,6 +221,8 @@ export default function StatusKeanggotaanPage() {
         : new Date();
 
     const now = new Date();
+    const isExpired = expiryDate <= now;
+    const isActiveDisplay = userDoc?.membershipStatus === 'active' && !isExpired;
     const diffDays = differenceInDays(expiryDate, now);
 
     // Precise countdown using intervalToDuration
@@ -295,7 +289,7 @@ export default function StatusKeanggotaanPage() {
                                     <div className="flex h-32 w-32 items-center justify-center rounded-[2.5rem] bg-slate-900 text-red-600 shadow-2xl transform -rotate-3 group-hover:rotate-0 transition-transform">
                                         <ShieldCheck className="h-16 w-16" />
                                     </div>
-                                    {userDoc?.membershipStatus === 'active' && (
+                                    {isActiveDisplay && (
                                         <div className="absolute -bottom-2 -right-2 flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-500 text-white shadow-lg border-4 border-white">
                                             <Sparkles className="h-5 w-5" />
                                         </div>
@@ -308,14 +302,14 @@ export default function StatusKeanggotaanPage() {
                                             Masa Kontribusi
                                         </span>
                                         <h2 className="text-4xl font-black text-slate-900 tracking-tighter uppercase italic">
-                                            {userDoc?.membershipStatus === 'active' ? 'Kader Terverifikasi' : 'Menunggu Pelunasan'}
+                                            {isActiveDisplay ? 'Kader Terverifikasi' : isExpired ? 'Kedaluwarsa' : 'Menunggu Pelunasan'}
                                         </h2>
                                         {userDoc?.no_kta && (
                                             <p className="text-sm font-bold text-slate-400 mt-1">NO. KTA: {userDoc.no_kta}</p>
                                         )}
                                     </div>
 
-                                    {userDoc?.membershipStatus === 'active' ? (
+                                    {isActiveDisplay ? (
                                         <div className="flex items-center justify-center md:justify-start gap-3">
                                             <div className="relative flex h-4 w-4">
                                                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"></span>
@@ -326,7 +320,7 @@ export default function StatusKeanggotaanPage() {
                                     ) : (
                                         <div className="flex items-center justify-center md:justify-start gap-3">
                                             <div className="h-4 w-4 rounded-full bg-red-600"></div>
-                                            <p className="text-lg font-black text-red-600 uppercase tracking-tighter italic">Status: Expired / Inactive</p>
+                                            <p className="text-lg font-black text-red-600 uppercase tracking-tighter italic">Status: Kedaluwarsa</p>
                                         </div>
                                     )}
                                 </div>
@@ -393,7 +387,7 @@ export default function StatusKeanggotaanPage() {
                                         regionNames={orgRegionNames}
                                         jabatanText={(userDoc?.kepengurusan?.jabatan ?? 'ANGGOTA').toUpperCase()}
                                         noKta={userDoc.no_kta}
-                                        isActive={userDoc?.membershipStatus === 'active'}
+                                        isActive={isActiveDisplay}
                                         expiryDate={expiryDate}
                                     />
                                 </div>
@@ -428,7 +422,7 @@ export default function StatusKeanggotaanPage() {
                             </div>
                             <h3 className="text-xs font-black uppercase tracking-widest text-slate-400 mb-8">Sisa Masa Aktif</h3>
 
-                            {userDoc?.membershipStatus === 'active' ? (
+                            {isActiveDisplay ? (
                                 <div className="space-y-6">
                                     <div className="flex flex-col gap-4">
                                         {timeRemaining.years > 0 && (
@@ -482,6 +476,12 @@ export default function StatusKeanggotaanPage() {
                     </div>
                 </div>
             </div>
+            <Toast
+                message={toast.message}
+                visible={toast.show}
+                type={toast.type}
+                onClose={() => setToast(t => ({ ...t, show: false }))}
+            />
         </div>
     );
 }

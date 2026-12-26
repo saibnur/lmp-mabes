@@ -4,14 +4,17 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { ArrowRight, LayoutDashboard } from 'lucide-react';
-import { getFirebaseAuth } from '@/lib/firebase';
+import { getFirebaseAuth, isFirebaseConfigured } from '@/lib/firebase';
 import { User } from 'firebase/auth';
 
 export default function CTASection() {
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => isFirebaseConfigured());
 
   useEffect(() => {
+    if (!isFirebaseConfigured()) {
+      return;
+    }
     const auth = getFirebaseAuth();
     const unsubscribe = auth.onAuthStateChanged((u) => {
       setUser(u);

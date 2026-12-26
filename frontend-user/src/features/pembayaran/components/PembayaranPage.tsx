@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CheckCircle2, X, ArrowRight, ShieldCheck, Scale, Network,
@@ -41,6 +41,16 @@ export default function PembayaranPage() {
   const [isSnapReady, setIsSnapReady] = useState(false);
   const [membershipStatus, setMembershipStatus] = useState<string | null>(null);
   const [toast, setToast] = useState({ show: false, message: '', type: 'success' as 'success' | 'error' });
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => stopPolling, [stopPolling]);
 
   useEffect(() => {
     const auth = getFirebaseAuth();
@@ -88,22 +98,51 @@ export default function PembayaranPage() {
     }
   }, [membershipStatus, router]);
 
-  const updateStatusManual = async () => {
-    try {
-      const auth = getFirebaseAuth();
-      const db = getFirestoreDb();
-      if (!auth.currentUser) return;
-      const expiry = new Date();
-      expiry.setFullYear(expiry.getFullYear() + 2);
-      const { updateDoc, Timestamp } = await import('firebase/firestore');
-      await updateDoc(doc(db, 'users', auth.currentUser.uid), {
-        membershipStatus: 'active',
-        membershipExpiry: Timestamp.fromDate(expiry),
-        updatedAt: Timestamp.now(),
-      });
-      setToast({ show: true, message: 'Status diperbarui (Dev Mode)', type: 'success' });
-    } catch (err) { console.error(err); }
-  };
+  const pollPaymentStatus = useCallback((orderId: string) => {
+    stopPolling();
+    let attempts = 0;
+    const MAX_ATTEMPTS = 10;
+
+    const checkOnce = async () => {
+      attempts += 1;
+      try {
+        const auth = getFirebaseAuth();
+        const user = auth.currentUser;
+        if (!user) {
+          stopPolling();
+          return;
+        }
+        const idToken = await user.getIdToken();
+        const { data: res } = await paymentApi.getTransactionStatus(idToken, orderId);
+        const txStatus = res?.data?.status;
+        if (txStatus === 'success' || txStatus === 'approved') {
+          stopPolling();
+          setMembershipStatus('active');
+          setToast({ show: true, message: 'Pembayaran terkonfirmasi! Mengaktifkan keanggotaan...', type: 'success' });
+          return;
+        }
+        if (txStatus === 'failure' || txStatus === 'rejected') {
+          stopPolling();
+          setToast({ show: true, message: 'Pembayaran gagal atau dibatalkan. Silakan coba lagi.', type: 'error' });
+          return;
+        }
+      } catch (err) {
+        console.error('[Pembayaran] Status poll error:', err);
+      }
+
+      if (attempts >= MAX_ATTEMPTS) {
+        stopPolling();
+        setToast({
+          show: true,
+          message: 'Pembayaran sedang diproses server. Status akan aktif otomatis setelah konfirmasi.',
+          type: 'success',
+        });
+      }
+    };
+
+    void checkOnce();
+    pollTimerRef.current = setInterval(() => { void checkOnce(); }, 3000);
+  }, [stopPolling]);
 
   const handleUpgrade = async () => {
     if (!isSnapReady) {
@@ -118,10 +157,11 @@ export default function PembayaranPage() {
       const idToken = await user.getIdToken();
       const { data } = await paymentApi.createTransaction(idToken);
       if (data.success && data.token) {
+        const orderId = data.orderId;
         window.snap.pay(data.token, {
-          onSuccess: async () => {
-            setToast({ show: true, message: 'Pembayaran berhasil! Mengubah status...', type: 'success' });
-            await updateStatusManual();
+          onSuccess: () => {
+            setToast({ show: true, message: 'Pembayaran diterima! Menunggu konfirmasi server...', type: 'success' });
+            if (orderId) pollPaymentStatus(orderId);
           },
           onPending: () => setToast({ show: true, message: 'Menunggu konfirmasi pembayaran...', type: 'success' }),
           onError: () => setToast({ show: true, message: 'Pembayaran gagal. Coba lagi.', type: 'error' }),

@@ -115,10 +115,16 @@ export default function ProfilPage() {
                   <Camera className="h-8 w-8 text-slate-300" />
                 </div>
                 <h3 className="text-lg font-bold text-slate-900 mb-2">Belum Ada Berita</h3>
-                <p className="text-slate-500 mb-6 max-w-sm">Anda belum menulis berita atau kegiatan apapun. Mulai bagikan momen Anda sekarang.</p>
-                <Link href="/berita/buat" className="inline-flex items-center font-bold text-white bg-red-600 hover:bg-red-700 px-6 py-3 rounded-xl shadow-lg shadow-red-200 transition active:scale-95">
-                  Buat Berita Pertama
-                </Link>
+                {profile.role === 'admin' ? (
+                  <>
+                    <p className="text-slate-500 mb-6 max-w-sm">Anda belum menulis berita atau kegiatan apapun. Mulai bagikan momen Anda sekarang.</p>
+                    <Link href="/berita/buat" className="inline-flex items-center font-bold text-white bg-red-600 hover:bg-red-700 px-6 py-3 rounded-xl shadow-lg shadow-red-200 transition active:scale-95">
+                      Buat Berita Pertama
+                    </Link>
+                  </>
+                ) : (
+                  <p className="text-slate-500 max-w-sm">Pembuatan berita saat ini khusus untuk pengurus atau admin.</p>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-3 gap-1 sm:gap-4 md:gap-6">

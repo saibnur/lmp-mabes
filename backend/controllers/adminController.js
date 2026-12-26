@@ -1,15 +1,14 @@
 const { getFirestore } = require('../config/firebase');
 const admin = require('firebase-admin');
 
-const db = getFirestore();
-
 /* ═══════════════════════════════════════════
    MEMBERS
    ═══════════════════════════════════════════ */
 
 exports.getAllMembers = async (req, res) => {
     try {
-        const { search, email, phone, province_id, city_id, district_id, village_id } = req.query;
+        const db = getFirestore();
+        const { search, email, phone, province_id, regency_id, district_id, village_id } = req.query;
 
         let query = db.collection('users');
 
@@ -17,8 +16,8 @@ exports.getAllMembers = async (req, res) => {
             query = query.where('organization.village_id', '==', village_id);
         } else if (district_id) {
             query = query.where('organization.district_id', '==', district_id);
-        } else if (city_id) {
-            query = query.where('organization.city_id', '==', city_id);
+        } else if (regency_id) {
+            query = query.where('organization.regency_id', '==', regency_id);
         } else if (province_id) {
             query = query.where('organization.province_id', '==', province_id);
         }
@@ -66,6 +65,7 @@ exports.getAllMembers = async (req, res) => {
 
 exports.updateMemberRole = async (req, res) => {
     try {
+        const db = getFirestore();
         const { uid } = req.params;
         const { role, kepengurusan } = req.body;
 
@@ -135,6 +135,7 @@ exports.updateMemberRole = async (req, res) => {
  */
 exports.getStats = async (req, res) => {
     try {
+        const db = getFirestore();
         const { range = 'weekly' } = req.query;
 
         const snapshot = await db.collection('users').get();
@@ -314,6 +315,7 @@ function buildChartData(registrations, range) {
 
 exports.checkNikDuplicates = async (req, res) => {
     try {
+        const db = getFirestore();
         const { nik } = req.query;
 
         if (nik) {
@@ -349,11 +351,15 @@ exports.checkNikDuplicates = async (req, res) => {
 };
 
 /* ═══════════════════════════════════════════
-   NEWS CMS
+   NEWS CMS (DEPRECATED — koleksi 'news' lama)
+   CMS aktif telah disatukan ke koleksi 'posts'
+   melalui backend/controllers/postController.js.
+   Dipertahankan sementara untuk kompatibilitas.
    ═══════════════════════════════════════════ */
 
 exports.getNews = async (req, res) => {
     try {
+        const db = getFirestore();
         const snapshot = await db.collection('news').orderBy('createdAt', 'desc').get();
         const news = [];
         snapshot.forEach(doc => { news.push({ id: doc.id, ...doc.data() }); });
@@ -366,6 +372,7 @@ exports.getNews = async (req, res) => {
 
 exports.createNews = async (req, res) => {
     try {
+        const db = getFirestore();
         const { title, content, category, imageURL, published } = req.body;
         if (!title || !content || !category)
             return res.status(400).json({ success: false, message: 'Title, content, dan category wajib diisi' });
@@ -391,6 +398,7 @@ exports.createNews = async (req, res) => {
 
 exports.updateNews = async (req, res) => {
     try {
+        const db = getFirestore();
         const { id } = req.params;
         const { title, content, category, imageURL, published } = req.body;
 
@@ -415,6 +423,7 @@ exports.updateNews = async (req, res) => {
 
 exports.deleteNews = async (req, res) => {
     try {
+        const db = getFirestore();
         const { id } = req.params;
         const ref = db.collection('news').doc(id);
         const doc = await ref.get();

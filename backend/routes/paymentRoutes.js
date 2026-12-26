@@ -3,6 +3,7 @@ const router = express.Router();
 const paymentController = require('../controllers/paymentController');
 const manualPaymentController = require('../controllers/manualPaymentController');
 const { verifyToken } = require('../middleware/authMiddleware');
+const { verifyAdmin } = require('../middleware/adminMiddleware');
 
 // ─── Feature Flag: cek PAYMENT_MODE ─────────────────────────────────────────
 /**
@@ -26,6 +27,13 @@ router.post('/create-transaction', verifyToken, paymentController.createTransact
  * @access  Public (verified via signature)
  */
 router.post('/webhook', paymentController.midtransWebhook);
+
+/**
+ * @route   GET /api/payment/status/:orderId
+ * @desc    Cek status transaksi milik sendiri atau admin
+ * @access  Private
+ */
+router.get('/status/:orderId', verifyToken, paymentController.getTransactionStatus);
 
 // ─── Manual Payment Routes ────────────────────────────────────────────────────
 /**
@@ -61,20 +69,20 @@ router.get('/manual/my-status', verifyToken, manualPaymentController.getMyConfir
  * @desc    Admin: daftar konfirmasi (query ?status=submitted|approved|rejected&search=nama)
  * @access  Private (Admin)
  */
-router.get('/manual/pending', verifyToken, manualPaymentController.getPendingConfirmations);
+router.get('/manual/pending', verifyAdmin, manualPaymentController.getPendingConfirmations);
 
 /**
  * @route   GET /api/payment/manual/pending-count
  * @desc    Admin: jumlah konfirmasi yang menunggu verifikasi (untuk badge sidebar)
  * @access  Private (Admin)
  */
-router.get('/manual/pending-count', verifyToken, manualPaymentController.getPendingCount);
+router.get('/manual/pending-count', verifyAdmin, manualPaymentController.getPendingCount);
 
 /**
  * @route   POST /api/payment/manual/approve
  * @desc    Admin: approve atau reject pembayaran manual
  * @access  Private (Admin)
  */
-router.post('/manual/approve', verifyToken, manualPaymentController.approveOrRejectPayment);
+router.post('/manual/approve', verifyAdmin, manualPaymentController.approveOrRejectPayment);
 
 module.exports = router;

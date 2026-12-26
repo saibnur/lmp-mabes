@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { getFirebaseAuth, getFirestoreDb } from '@/lib/firebase';
+import { getFirebaseAuth, getFirestoreDb, isFirebaseConfigured } from '@/lib/firebase';
 
 export interface UserProfile {
   displayName: string | null;
@@ -58,10 +58,13 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
   const [uid, setUid] = useState<string | null>(null);
   const [providerId, setProviderId] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => isFirebaseConfigured());
   const unsubSnapRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    if (!isFirebaseConfigured()) {
+      return;
+    }
     const auth = getFirebaseAuth();
     const unsubAuth = auth.onAuthStateChanged((user) => {
       unsubSnapRef.current?.();
